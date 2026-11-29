@@ -1,6 +1,6 @@
 # PRD: Bot Pusat untuk Pengguna ICS (OAuth)
 
-Status: draf v2 — keputusan pemilik bot sudah lengkap; blok yang bergantung API ICS menunggu jawaban agent ICS (§12).
+Status: draf v3 — semua keputusan operator sudah dikunci (§11); blok yang bergantung API ICS menunggu jawaban agent ICS (§12). Siap dipecah jadi urutan implementasi.
 
 ## 1. Introduction
 
@@ -128,6 +128,7 @@ Kode reseller:
 - [ ] User menerima balasan `… akan diproses @HH:MM …` saat masuk antrean (sama seperti sukses masuk)
 - [ ] Saldo dipotong + markup dicatat saat **masuk antrean**; refund penuh bila akhirnya gagal
 - [ ] Posisi antrean tidak ditampilkan ke user (disamarkan); hanya log internal
+- [ ] Worker antrean macet: notifikasi owner pusat **dan** restart worker otomatis
 - [ ] Typecheck/lint passes
 
 ### US-006: Downline & markup berjenjang
@@ -179,6 +180,18 @@ Kode reseller:
 - [ ] Rekap per akun ICS + per downline: jumlah transaksi, omzet, modal, markup, status
 - [ ] Dapat difilter rentang tanggal
 - [ ] Dikirim ke chat owner pusat saja
+- [ ] Manual: perintah `LAPICS[HARI|BULAN|YYYY-MM-DD|DD-MM-YYYY]`
+- [ ] Otomatis: dikirim ke chat owner tiap tanggal 1 (bulan sebelumnya)
+- [ ] Typecheck/lint passes
+
+### US-011: Pengaturan tarik saldo oleh owner
+**Description:** Sebagai owner pusat, saya bisa mengatur minimum dan biaya penarikan saldo bot.
+
+**Acceptance Criteria:**
+- [ ] Setting `wd_min` dan `wd_fee` per deployment, diubah lewat perintah owner
+- [ ] Penarikan di bawah minimum ditolak dengan pesan nominal minimum
+- [ ] Biaya dipotong dari nominal; jumlah bersih tampil di ajuan tarik
+- [ ] Perubahan setting tidak memengaruhi ajuan yang sudah dibuat
 - [ ] Typecheck/lint passes
 
 ## 7. Functional Requirements
@@ -198,7 +211,10 @@ Kode reseller:
 - FR-13: Nomor paralel tanpa batas; satu akun ICS per nomor.
 - FR-14: Deposit downline via webhook gateway ICS → saldo ICS uplink.
 - FR-15: PIN wajib untuk keuangan + nomor.
-- FR-16: Laporan akhir periode per akun ICS, dikirim ke chat owner.
+- FR-16: Laporan akhir periode per akun ICS, manual (`LAPICS`) + otomatis tanggal 1, ke chat owner.
+- FR-17: Minimum & biaya tarik saldo bot diatur owner (setting per deployment).
+- FR-18: Worker antrean macet → notifikasi owner + restart otomatis.
+- FR-19: Uplink nonaktif tidak memblokir downline; downline tetap bayar harga penuh.
 
 ## 8. Design Considerations
 
@@ -215,6 +231,8 @@ Kode reseller:
 - Mutasi downline tidak boleh memperlihatkan `markup_admin`/`markup_total`; hanya `harga_efektif`.
 - Token OAuth perlu refresh token agar bot bisa bertindak atas nama uplink tanpa interaksi ulang.
 - Deteksi nomor tenant memakai registry (`admin_nohp`, `pairing_phone`).
+- Setting `wd_min` / `wd_fee` disimpan di DB sesi pusat; perintah owner untuk mengubahnya.
+- Worker antrean dipantau heartbeat; macet → log + notif owner + restart worker (bukan restart proses bot).
 
 ## 10. Success Metrics
 
@@ -224,14 +242,14 @@ Kode reseller:
 - Nol kebocoran kata "ICS"/nama supplier dan nol kebocoran markup ke downline.
 - Antrean tidak membuat user melihat error limit.
 
-## 11. Open Questions (untuk owner, bisa dijawab sekarang)
+## 11. Keputusan Operator (dikunci)
 
-1. Renderer mutasi downline: apakah `REK` cukup menampilkan `Beli <KODE> <tujuan>` + nominal final, atau perlu label lain?
-2. Pindah saldo bot → ICS: nominal minimum? Ada biaya?
-3. Tarik ke rekening: nominal minimum? Ada biaya? SLA admin pusat?
-4. Kalau uplink nonaktif, downline masih bisa transaksi? (Tenant: ya, harga penuh.)
-5. Laporan akhir periode: format pengiriman (perintah manual `LAPICS`, atau otomatis tiap tanggal 1)?
-6. Antrean macet (worker mati) — notifikasi ke owner pusat?
+1. **Mutasi downline**: `Beli <KODE> <tujuan>` + nominal final. Tanpa rincian modal/markup.
+2. **Pindah saldo bot → ICS**: tanpa minimum, tanpa biaya.
+3. **Tarik ke rekening**: minimum + biaya **dapat diatur owner** (setting per deployment), proses manual admin pusat; SLA mengikuti setting.
+4. **Uplink nonaktif**: downline tetap bisa transaksi harga penuh (sama seperti tenant).
+5. **Laporan**: manual (`LAPICS[rentang]`) **dan** otomatis tiap tanggal 1 ke chat owner.
+6. **Worker antrean macet**: notifikasi ke owner pusat + restart worker otomatis.
 
 ## 12. Pertanyaan untuk agent ICS (perantara: owner)
 

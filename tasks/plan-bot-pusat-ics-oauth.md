@@ -1,0 +1,55 @@
+# Rencana Implementasi: Bot Pusat Pengguna ICS
+
+Rujukan: `tasks/prd-bot-pusat-ics-oauth.md` (v3).
+
+Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyewa tetap jalan. Langkah bertanda **[blokir]** butuh jawaban agent ICS dulu.
+
+## Fase 0 — Pondasi tanpa ketergantungan ICS (bisa mulai sekarang)
+
+**L0.1 DB global `ics_users`** (US-001)
+- Modul `src/icsuser/db.js`: buka `.data/ics_users.sqlite`, tabel `ics_users` + `ics_user_nomor`, migrasi idempoten.
+- Test: buat → baca ulang → normalisasi `0…` → konflik unik ditolak.
+
+**L0.2 Router pesan pusat** (US-003)
+- `src/icsuser/router.js`: `resolveSender(nohp)` → `{ kind: 'uplink'|'downline'|'tenant'|'stranger' }`.
+- Handler: kalau sesi pusat dan kind `stranger` → diam total; `tenant` → pesan arahan.
+- Test: 4 jenis pengirim, termasuk asing tidak dibalas.
+
+**L0.3 Antrean FIFO persisten** (US-005) — tanpa pemanggilan ICS
+- Tabel `order_queue` di DB sesi pusat; `enqueue`, `peekPerUplink`, `markDone`, `markFailed`.
+- Worker kerangka + heartbeat + restart worker + notif owner.
+- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif.
+
+**L0.4 Pengaturan tarik saldo** (US-011)
+- Setting `wd_min`, `wd_fee`; perintah owner `WDSET.MIN.NOMINAL`, `WDSET.FEE.NOMINAL`.
+- Test: tolak di bawah minimum, biaya dipotong, ajuan lama tak terpengaruh.
+
+## Fase 1 — [blokir] OAuth + transaksi dasar
+
+**L1.1 OAuth client + callback** (US-002) — butuh §12 no.1–4
+**L1.2 Transaksi web API** (US-004) — butuh §12 no.5–9, 11
+**L1.3 Status order: webhook + poll** (US-004) — butuh §12 no.9
+
+## Fase 2 — [blokir] Uang
+
+**L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.10 (pesan limit persis)
+**L2.2 Markup berjenjang + saldo bot** (US-006) — butuh §12 no.13 (endpoint saldo)
+**L2.3 Transfer saldo bot → ICS** (US-007) — butuh §12 no.14
+**L2.4 Deposit downline via webhook gateway** (US-009) — butuh §12 no.15–16
+
+## Fase 3 — Pelengkap
+
+**L3.1 Nomor paralel** (US-008)
+**L3.2 Laporan manual + otomatis** (US-010)
+
+## Aturan kerja
+
+- Kubu penyewa tidak disentuh: semua kode baru di `src/icsuser/`.
+- Tiap langkah: `node --test "test/*.test.js"` harus hijau sebelum commit, lalu push.
+- Format balasan order tidak berubah; pakai `formatOrderStatus` / `settledText`.
+- Label supplier ("ICS") tidak boleh muncul di balasan mana pun.
+
+## Yang harus dikirim ke agent ICS sekarang
+
+Ambil daftar §12 PRD (19 poin). Prioritas yang menahan Fase 1–2:
+6 (field penanda bot), 7 (ref idempoten), 8 (endpoint status), 9 (webhook), 10 (pesan limit), 14 (API transfer saldo), 15 (webhook pembayaran).
