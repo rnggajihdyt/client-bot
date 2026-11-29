@@ -343,11 +343,12 @@ export function createRuntime(logger) {
       codes += 1
       logger.info({ sessionId }, `Pairing ${sessionId} nomor ${displayNohp(p)}: ${formatCode(code)}`)
       // Kode adalah untuk admin sesi; owner cukup dapat konfirmasi bahwa kode
-      // sudah dikirim, bukan ikut membaca kodenya. Sesi tanpa admin (owner QR)
-      // tetap menerima teks pairing penuh seperti sebelumnya.
+      // sudah dikirim (kode ikut supaya owner bisa mengecek/membantu), bukan
+      // teks pairing penuh. Sesi tanpa admin (owner QR) tetap menerima teks
+      // pairing lengkap seperti sebelumnya.
       if (getSession(sessionId)?.admin_nohp) {
         forwardPairingCode(sessionId, code, text)
-        void notify?.(`Kode pairing telah terkirim ke admin sesi ${sessionId}.`)
+        void notify?.(`Kode pairing telah terkirim ke admin sesi ${sessionId} - ${formatCode(code)}.`)
       } else if (notify) {
         void notify(text)
       }
@@ -384,7 +385,7 @@ export function createRuntime(logger) {
       clearRetry()
       setSessionStatus(sessionId, 'on')
       logger.info({ sessionId }, `Paired as ${credentials.meJid}`)
-      void notify?.(`Session ${sessionId} berhasil tertaut sebagai ${credentials.meJid}.`)
+      void notify?.(`Session ${sessionId} berhasil tertaut sebagai ${displayNohp(credentials.meJid)}.`)
     })
 
     client.on('auth_passkey_required', ({ hasSigner }) => {

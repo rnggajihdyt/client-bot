@@ -327,7 +327,7 @@ test('kode pairing: admin sesi dapat kode, owner cukup konfirmasi', () => {
     const text = `*Pairing ${sessionId}*\nKode: YA1Q-1X2R`
     if (adminNohp) {
       delivered.push(text) // forwardPairingCode -> deliverAdmin
-      notified.push(`Kode pairing telah terkirim ke admin sesi ${sessionId}.`)
+      notified.push(`Kode pairing telah terkirim ke admin sesi ${sessionId} - YA1Q-1X2R.`)
     } else {
       notified.push(text)
     }
@@ -336,9 +336,7 @@ test('kode pairing: admin sesi dapat kode, owner cukup konfirmasi', () => {
 
   const tenant = run('087855171350')
   assert.deepEqual(tenant.delivered, ['*Pairing FUAD*\nKode: YA1Q-1X2R'])
-  assert.deepEqual(tenant.notified, ['Kode pairing telah terkirim ke admin sesi FUAD.'])
-  // owner tidak ikut membaca kodenya
-  assert.doesNotMatch(tenant.notified.join('\n'), /YA1Q/)
+  assert.deepEqual(tenant.notified, ['Kode pairing telah terkirim ke admin sesi FUAD - YA1Q-1X2R.'])
 
   const ownerQr = run('')
   assert.deepEqual(ownerQr.delivered, [])
