@@ -34,7 +34,7 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 ## Fase 2 — [blokir] Uang
 
 **L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.11 (pesan limit persis)
-**L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh §12 no.14, 18, 19, 23
+**L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh §12 no.14, 18, 22
 **L2.3 Transfer saldo bot → ICS** (US-007) — butuh §12 no.15
 **L2.4 Deposit downline via webhook gateway** (US-009) — butuh §12 no.16–18
 

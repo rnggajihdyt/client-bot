@@ -1,6 +1,6 @@
 # PRD: Bot Pusat untuk Pengguna ICS (OAuth)
 
-Status: draf v4 — keputusan operator terkunci (§11). Model uang 4 kantong + ledger hold sudah final. Blok yang bergantung API ICS menunggu jawaban agent ICS (§12, 23 poin).
+Status: draf v5 — keputusan operator terkunci (§11). Model uang: saldo ICS · saldo bot · komisi · ledger hold. Tanpa pembatasan display downline. Blok yang bergantung API ICS menunggu jawaban agent ICS (§12, 22 poin).
 
 ## 1. Introduction
 
@@ -50,7 +50,6 @@ Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.00
 
 Konsekuensi yang harus dijaga:
 
-- Saldo bot downline **tidak boleh** melebihi sisa saldo ICS uplink; kalau uplink memakai saldo ICS untuk dirinya sendiri, display downline harus diturunkan (`saldo bot downline` = klaim, bukan uang bebas).
 - Kalau saldo ICS uplink tidak cukup, order **gagal**; saldo bot mitra dipulihkan.
 - Order gagal: komisi yang sudah dibagikan ditarik kembali.
 - Uplink nonaktif tidak memblokir downline (harga penuh, tetap jalan).
@@ -176,7 +175,7 @@ Kode reseller:
 **Acceptance Criteria:**
 - [ ] Saldo bot uplink bertambah dari deposit + `TUKAR` komisi
 - [ ] Saldo bot downline bertambah dari deposit (webhook ICS atas nama uplink) + `TUKAR` komisi
-- [ ] Display saldo downline tidak boleh melebihi sisa saldo ICS uplink; kelebihan diturunkan saat uplink memakai saldonya
+- [ ] Display saldo downline = saldo bot miliknya, tanpa pembatasan terhadap sisa saldo ICS uplink
 - [ ] Ajuan tarik rekening: **uplink saja**, isi rekening saat mengajukan, status menunggu, admin pusat konfirmasi manual; minimum + biaya dari setting owner
 - [ ] Pindah saldo bot → saldo ICS: **uplink saja**, memakai API transfer ICS; gagal API = saldo bot dikembalikan
 - [ ] PIN wajib untuk tarik + pindah + tambah/hapus nomor paralel
@@ -248,7 +247,7 @@ Kode reseller:
 - FR-18: Worker antrean macet → notifikasi owner + restart otomatis.
 - FR-19: Uplink nonaktif tidak memblokir downline; downline tetap bayar harga penuh.
 - FR-20: Ledger hold `saldo_hold`: saldo dapat dibelanjakan = `saldo - hold aktif`; hold dilepas saat gagal/kedaluwarsa.
-- FR-21: Display saldo downline tidak boleh melebihi sisa saldo ICS uplink.
+- FR-21: Display saldo downline = saldo bot miliknya, tanpa pembatasan terhadap saldo ICS uplink.
 
 ## 8. Design Considerations
 
@@ -315,11 +314,10 @@ Kode reseller:
 15. API transfer saldo bot → saldo ICS (termasuk kredit saldo dari deposit downline): ada? path, body, idempoten?
 16. Webhook pembayaran gateway ICS (deposit downline): payload, signature, id unik pembayaran?
 17. Deposit atas nama uplink: field yang menandai akun penerima?
-18. Apakah sistem ICS saat ini punya konsep "saldo tersisihkan per downline"? Kalau tidak, bot yang mengelola display-nya — perlu konfirmasi ICS tak akan menagih dua kali.
-19. Bagaimana ICS menangani order yang harganya di atas harga produk (markup)? Ditolak, diterima, atau ada validasi?
+18. Bagaimana ICS menangani order yang harganya di atas harga produk (markup)? Ditolak, diterima, atau ada validasi?
 
 ### Identitas
-20. API menuliskan nomor WA ke profil ICS (dashboard menampilkan "WhatsApp terhubung")?
-21. API memutus ikatan nomor (dipanggil saat HNO nomor utama / akun nonaktif)?
-22. Katalog: endpoint yang sama `/reseller/products` atau versi publik? Harga per user atau global?
-23. Apakah ICS sudah punya struktur downline/reseller bertingkat, atau bot yang sepenuhnya memegang rantai? (Menentukan siapa sumber kebenaran rantai markup.)
+19. API menuliskan nomor WA ke profil ICS (dashboard menampilkan "WhatsApp terhubung")?
+20. API memutus ikatan nomor (dipanggil saat HNO nomor utama / akun nonaktif)?
+21. Katalog: endpoint yang sama `/reseller/products` atau versi publik? Harga per user atau global?
+22. Apakah ICS sudah punya struktur downline/reseller bertingkat, atau bot yang sepenuhnya memegang rantai? (Menentukan siapa sumber kebenaran rantai markup.)
