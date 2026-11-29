@@ -17,8 +17,9 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L0.3 Antrean FIFO persisten** (US-005) — tanpa pemanggilan ICS
 - Tabel `order_queue` di DB sesi pusat; `enqueue`, `peekPerUplink`, `markDone`, `markFailed`.
+- Tabel `saldo_hold`; helper `saldoTersedia(agenId) = saldo - hold aktif`.
 - Worker kerangka + heartbeat + restart worker + notif owner.
-- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif.
+- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif, hold mengurangi saldo tersedia, hold dilepas saat gagal.
 
 **L0.4 Pengaturan tarik saldo** (US-011)
 - Setting `wd_min`, `wd_fee`; perintah owner `WDSET.MIN.NOMINAL`, `WDSET.FEE.NOMINAL`.
@@ -32,10 +33,14 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 ## Fase 2 — [blokir] Uang
 
-**L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.10 (pesan limit persis)
-**L2.2 Markup berjenjang + saldo bot** (US-006) — butuh §12 no.13 (endpoint saldo)
-**L2.3 Transfer saldo bot → ICS** (US-007) — butuh §12 no.14
-**L2.4 Deposit downline via webhook gateway** (US-009) — butuh §12 no.15–16
+**L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.11 (pesan limit persis)
+**L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh §12 no.14, 18, 19, 23
+**L2.3 Transfer saldo bot → ICS** (US-007) — butuh §12 no.15
+**L2.4 Deposit downline via webhook gateway** (US-009) — butuh §12 no.16–18
+
+## Fase 2b — Prasyarat mutlak
+
+**[blokir] Amount total di API order** (§12 no.7, 19). Tanpa ini, markup tertinggal di saldo ICS dan terjadi uang dobel. Jangan mulai Fase 2 sebelum ini jelas.
 
 ## Fase 3 — Pelengkap
 
