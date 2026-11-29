@@ -23,7 +23,7 @@ await import('../src/commands/ppob-core.js')
 await import('../src/commands/supplier.js')
 const { expireTickets } = await import('../src/commands/deposit.js')
 await import('../src/commands/owner.js')
-const { finalize, settledText } = await import('../src/orders.js')
+const { finalize, settledText, cleanSupplierReason } = await import('../src/orders.js')
 openRegistry(join(dir, 'registry.sqlite'))
 
 const dbPath = join(dir, 'sessions', 'default.sqlite')
@@ -965,6 +965,15 @@ test('sensor error supplier ICS & saldo operasional habis untuk downline/uplink 
     const errPanjang = await say('628222', 'xda25.085731409131')
     assert.match(errPanjang, /^XL AXIS Data 25Gb XDA25\.085731409131 GAGAL\. Nomor tujuan salah\. Sal [\d.]+ @\d\d:\d\d$/)
     assert.doesNotMatch(errPanjang, /RefID|Saldo dikembalikan|Transaksi XDA25 ke/)
+
+    // 3c) "Transaksi gagal diproses" bukan alasan berguna: cukup "Silakan coba
+    // lagi nanti", dan label ICS tidak boleh muncul di jalur admin maupun mitra.
+    const rawDiproses =
+      'Transaksi SM0 ke 6281804291973 (RefID:T1795927370470486) GAGAL. Transaksi gagal diproses. Silakan coba lagi nanti. Saldo dikembalikan: 3530 + 49000 = 52530 @2026-11-29 04:42:57'
+    assert.equal(cleanSupplierReason(rawDiproses, { forMitra: true }), 'Silakan coba lagi nanti.')
+    assert.equal(cleanSupplierReason(rawDiproses), 'Silakan coba lagi nanti.')
+    assert.equal(cleanSupplierReason('ICS: Transaksi diproses. Silakan coba lagi nanti.', { forMitra: true }), 'Silakan coba lagi nanti.')
+    assert.doesNotMatch(cleanSupplierReason('ICS: Transaksi diproses. Silakan coba lagi nanti.'), /ICS/i)
   } finally {
     globalThis.fetch = origFetch
   }

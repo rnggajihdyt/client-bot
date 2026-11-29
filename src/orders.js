@@ -46,12 +46,16 @@ export function sanitizeOrderErrorForMitra(rawMsg) {
 //    tujuan salah. Saldo dikembalikan: 52615 + 52000 = 104615 @2026-11-26 00:15:27"
 // Hasil: "Nomor tujuan salah."
 export function cleanSupplierReason(rawMsg, { forMitra = false } = {}) {
-  const raw = forMitra ? sanitizeOrderErrorForMitra(rawMsg) : String(rawMsg ?? '')
+  const raw = forMitra ? sanitizeOrderErrorForMitra(rawMsg) : stripSupplierLabel(rawMsg)
   const cleaned = raw
     .replace(/Transaksi\s+\S+\s+ke\s+\S+/gi, '')
     .replace(/\(RefID:[^)]*\)/gi, '')
     .replace(/Saldo\s+dikembalikan\s*:?[^@]*@?\s*\d{4}-\d{2}-\d{2}[^.]*/gi, '')
     .replace(/\bGAGAL\b\.?/gi, '')
+    // "Transaksi gagal diproses." / "Transaksi diproses." bukan alasan yang
+    // berguna: buang, sisakan "Silakan coba lagi nanti" di belakangnya.
+    .replace(/\btransaksi\s*(?:gagal\s*)?diproses\b\.?/gi, '')
+    .replace(/^\s*(?:gagal\s*)?diproses\b\.?\s*/gi, '')
     .replace(/^\s*[.:,\-–—]\s*/, '')
     .replace(/\s{2,}/g, ' ')
     .trim()
