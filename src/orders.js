@@ -16,6 +16,13 @@ export function isUpstreamBalanceError(msg) {
 
 // Sensor nama supplier (ICS) & detail internal (seperti saldo operasional admin)
 // agar tidak bocor ke downline/uplink.
+export function stripSupplierLabel(text) {
+  return String(text ?? '')
+    .replace(/^\s*ICS(?:\s*Store)?\s*[:\-–—]\s*/i, '')
+    .replace(/\bICS\s*Store\b/gi, 'server')
+    .replace(/\bICS\b/gi, 'server')
+}
+
 export function sanitizeOrderErrorForMitra(rawMsg) {
   const s = String(rawMsg ?? '').trim()
   if (!s || isUpstreamBalanceError(s)) {
@@ -24,10 +31,7 @@ export function sanitizeOrderErrorForMitra(rawMsg) {
   if (INTERNAL_ERR_RE.test(s)) {
     return 'Layanan sedang gangguan sementara, silakan coba lagi nanti'
   }
-  const cleaned = s
-    .replace(/^\s*ICS(?:\s*Store)?\s*[:\-–—]\s*/i, '')
-    .replace(/\bICS\s*Store\b/gi, 'server')
-    .replace(/\bICS\b/gi, 'server')
+  const cleaned = stripSupplierLabel(s)
     .replace(/\s{2,}/g, ' ')
     .replace(/^[\s:.\-–—]+/, '')
     .replace(/\.+$/, '')

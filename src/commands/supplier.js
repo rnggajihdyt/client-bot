@@ -10,6 +10,7 @@ import {
   isUpstreamBalanceError,
   sanitizeOrderErrorForMitra,
   snapshotCommission,
+  stripSupplierLabel,
 } from '../orders.js'
 import { extractApiKey, setupApiKey } from '../apikey.js'
 import { ensureFreshCatalog } from '../catalog.js'
@@ -27,7 +28,7 @@ const REK_MAX_ROWS = 1000
 // lewat CEK/poll, jadi webhook tidak didaftarkan di sini.
 register({
   name: 'apikey',
-  description: 'Admin: APIKEY.KEY — kredensial supplier ICS',
+  description: 'Admin: APIKEY.KEY — kredensial server',
   async handler({ client, event, args, isAdmin, db, log }) {
     if (!isAdmin) {
       await client.message.send(event.key.remoteJid, ADMIN_ONLY)
@@ -240,7 +241,7 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
         void client.message
           .send(
             toJid(root.nohp),
-            `*Peringatan Saldo Supplier*\nOrder ${p.kode} dari ${freshMitra.kode} gagal karena saldo ICS tidak cukup.\nDetail: ${err.message}`
+            `*Peringatan Saldo Supplier*\nOrder ${p.kode} dari ${freshMitra.kode} gagal karena saldo supplier tidak cukup.\nDetail: ${stripSupplierLabel(err.message)}`
           )
           .catch((e) => log?.warn({ err: e?.message }, 'alert saldo supplier ke admin gagal'))
       }

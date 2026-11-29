@@ -23,7 +23,7 @@ export function extractApiKey(text) {
 
 // Repeated on every message until a key is stored: no timeout, no way past it.
 export function apiKeyPrompt() {
-  return `*API Key ICS belum diisi*\nKirim: APIKEY.KEY`
+  return `*API Key server belum diisi*\nKirim: APIKEY.KEY`
 }
 
 // Sent once when the session first becomes ready with a valid API key.

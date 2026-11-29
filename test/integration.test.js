@@ -921,6 +921,7 @@ test('sensor error supplier ICS & saldo operasional habis untuk downline/uplink 
     const adminAlert = sent.find((m) => m.jid === '628111@s.whatsapp.net')?.text ?? ''
     assert.match(adminAlert, /Peringatan Saldo Supplier/)
     assert.match(adminAlert, /Saldo operasional tidak cukup/)
+    assert.doesNotMatch(adminAlert, /ICS/i)
 
     // Admin sendiri yang transaksi tetap melihat detail aslinya
     const adminReply = await say('628111', 'xda13.08777777')
@@ -1065,7 +1066,7 @@ test('onboarding: prompt apikey dikirim ke nomor admin, bukan nomor bot', async 
   await say('628111', 'SESIBUAT.toko9.628997.6289980000.Toko Sembilan')
   await runOnboarding(logger, 'toko9', notify)
   assert.equal(pushed[0].jid, '628997@s.whatsapp.net')
-  assert.match(pushed[0].text, /API Key ICS belum diisi/)
+  assert.match(pushed[0].text, /API Key server belum diisi/)
   // bot's own number never receives the prompt
   assert.ok(!pushed.some((p) => p.jid.startsWith('6289980000')))
 
@@ -1114,13 +1115,13 @@ test('gate apikey: admin tanpa key di-prompt terus, key salah ditolak, key benar
   }
 
   // perintah uang diblokir, diganti prompt singkat
-  assert.match(await sayShop('SAL'), /API Key ICS belum diisi/)
-  assert.match(await sayShop('BELI.PULSA10.0812'), /API Key ICS belum diisi/)
+  assert.match(await sayShop('SAL'), /API Key server belum diisi/)
+  assert.match(await sayShop('BELI.PULSA10.0812'), /API Key server belum diisi/)
   // info/menu tetap boleh
-  assert.doesNotMatch(await sayShop('format'), /API Key ICS belum diisi/)
+  assert.doesNotMatch(await sayShop('format'), /API Key server belum diisi/)
 
   // key salah format -> prompt lagi
-  assert.match(await sayShop('APIKEY.salah'), /API Key ICS belum diisi/)
+  assert.match(await sayShop('APIKEY.salah'), /API Key server belum diisi/)
 
   // key format benar (hex 64-karakter) tapi ditolak ICS -> TIDAK tersimpan
   const badHex = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0cc6'
@@ -1153,7 +1154,7 @@ test('gate apikey: admin tanpa key di-prompt terus, key salah ditolak, key benar
   assert.equal(sdb.getSetting('ics_apikey'), goodHex2)
 
   // setelah ada key, SAL & LPRDK tidak lagi di-prompt
-  assert.doesNotMatch(await sayShop('SAL'), /API Key ICS belum diisi/)
+  assert.doesNotMatch(await sayShop('SAL'), /API Key server belum diisi/)
   assert.match(await sayShop('LPRDK'), /PULSA10/)
   sdb.close()
 })
@@ -1172,6 +1173,7 @@ test('utilitas owner: STATUS / CMD / ENV', async () => {
   assert.match(cmd, /• status — Owner: status proses & server/)
   assert.match(cmd, /• beli — /)
   assert.match(cmd, /• restart — /)
+  assert.doesNotMatch(cmd, /ICS/i)
 
   const env = await say('628111', 'ENV')
   assert.match(env, /\*Config\*/)
