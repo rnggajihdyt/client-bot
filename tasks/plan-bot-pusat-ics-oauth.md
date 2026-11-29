@@ -1,6 +1,6 @@
 # Rencana Implementasi: Bot Pusat Pengguna ICS
 
-Rujukan: `tasks/prd-bot-pusat-ics-oauth.md` (v3).
+Rujukan: `tasks/prd-bot-pusat-ics-oauth.md` (v6).
 
 Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyewa tetap jalan. Langkah bertanda **[blokir]** butuh jawaban agent ICS dulu.
 
@@ -8,6 +8,7 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L0.1 DB global `ics_users`** (US-001)
 - Modul `src/icsuser/db.js`: buka `.data/ics_users.sqlite`, tabel `ics_users` + `ics_user_nomor`, migrasi idempoten.
+- Uplink **tanpa** kolom `saldo`/`komisi` (profit disimpan sebagai data markup).
 - Test: buat → baca ulang → normalisasi `0…` → konflik unik ditolak.
 
 **L0.2 Router pesan pusat** (US-003)
@@ -17,13 +18,18 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L0.3 Antrean FIFO persisten** (US-005) — tanpa pemanggilan ICS
 - Tabel `order_queue` di DB sesi pusat; `enqueue`, `peekPerUplink`, `markDone`, `markFailed`.
-- Tabel `saldo_hold`; helper `saldoTersedia(agenId) = saldo - hold aktif`.
+- Tabel `saldo_hold` (hanya saldo downline); helper `saldoTersedia(agenId) = saldo - hold aktif`.
 - Worker kerangka + heartbeat + restart worker + notif owner.
-- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif, hold mengurangi saldo tersedia, hold dilepas saat gagal.
+- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif, hold downline mengurangi saldo tersedia, hold dilepas saat gagal.
 
-**L0.4 Pengaturan tarik saldo** (US-011)
+**L0.4 Pencatatan profit + komisi** (US-006, FR-22)
+- Tabel profit uplink (data markup), terpisah dari `agen.saldo`/`agen.komisi`.
+- Helper: catat profit uplink + `addKomisi` downline sekali, dipanggil saat POST sukses.
+- Test: order sukses → profit tercatat + komisi downline naik; order gagal → tidak ada pencatatan.
+
+**L0.5 Pengaturan tarik profit** (US-011)
 - Setting `wd_min`, `wd_fee`; perintah owner `WDSET.MIN.NOMINAL`, `WDSET.FEE.NOMINAL`.
-- Test: tolak di bawah minimum, biaya dipotong, ajuan lama tak terpengaruh.
+- Test: tolak di bawah minimum, biaya dipotong dari profit, ajuan lama tak terpengaruh.
 
 ## Fase 1 — [blokir] OAuth + transaksi dasar
 
@@ -35,12 +41,12 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.11 (pesan limit persis)
 **L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh §12 no.14, 18, 22
-**L2.3 Transfer saldo bot → ICS** (US-007) — butuh §12 no.15
-**L2.4 Deposit downline via webhook gateway** (US-009) — butuh §12 no.16–18
+**L2.3 Transfer profit → saldo ICS** (US-007) — butuh §12 no.15
+**L2.4 Deposit downline via API ICS** (US-009) — butuh §12 no.16–18
 
 ## Fase 2b — Prasyarat mutlak
 
-**[blokir] Amount total di API order** (§12 no.7, 19). Tanpa ini, markup tertinggal di saldo ICS dan terjadi uang dobel. Jangan mulai Fase 2 sebelum ini jelas.
+**[blokir] Amount total di API order** (§12 no.7, 18). Tanpa ini, markup tertinggal di saldo ICS dan terjadi uang dobel. Jangan mulai Fase 2 sebelum ini jelas.
 
 ## Fase 3 — Pelengkap
 
@@ -56,5 +62,5 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 ## Yang harus dikirim ke agent ICS sekarang
 
-Ambil daftar §12 PRD (19 poin). Prioritas yang menahan Fase 1–2:
-6 (field penanda bot), 7 (ref idempoten), 8 (endpoint status), 9 (webhook), 10 (pesan limit), 14 (API transfer saldo), 15 (webhook pembayaran).
+Ambil daftar §12 PRD (22 poin). Prioritas yang menahan Fase 1–2:
+6 (field penanda bot), 7 (amount total + ref idempoten), 9 (endpoint status), 10 (webhook), 11 (pesan limit), 15 (API transfer profit), 16 (konfirmasi deposit).
