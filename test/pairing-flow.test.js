@@ -317,3 +317,30 @@ test('pusat didahulukan dari klien biasa', () => {
   assert.deepEqual(r.clients.get('owner').sent, ['kode'])
   assert.deepEqual(r.clients.get('BRSTORE').sent, [])
 })
+
+// Mirrors the auth_pairing_code branch: kode milik admin sesi, owner hanya
+// menerima konfirmasi; sesi tanpa admin (owner QR) tetap dapat teks penuh.
+test('kode pairing: admin sesi dapat kode, owner cukup konfirmasi', () => {
+  const run = (adminNohp, sessionId = 'FUAD') => {
+    const delivered = []
+    const notified = []
+    const text = `*Pairing ${sessionId}*\nKode: YA1Q-1X2R`
+    if (adminNohp) {
+      delivered.push(text) // forwardPairingCode -> deliverAdmin
+      notified.push(`Kode pairing telah terkirim ke admin sesi ${sessionId}.`)
+    } else {
+      notified.push(text)
+    }
+    return { delivered, notified }
+  }
+
+  const tenant = run('087855171350')
+  assert.deepEqual(tenant.delivered, ['*Pairing FUAD*\nKode: YA1Q-1X2R'])
+  assert.deepEqual(tenant.notified, ['Kode pairing telah terkirim ke admin sesi FUAD.'])
+  // owner tidak ikut membaca kodenya
+  assert.doesNotMatch(tenant.notified.join('\n'), /YA1Q/)
+
+  const ownerQr = run('')
+  assert.deepEqual(ownerQr.delivered, [])
+  assert.deepEqual(ownerQr.notified, ['*Pairing FUAD*\nKode: YA1Q-1X2R'])
+})

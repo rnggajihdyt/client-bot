@@ -114,7 +114,7 @@ export function createRuntime(logger) {
         // mengulang kegagalan yang sama. Status `pairing` menahan watchdog dan
         // memberi tahu admin, supaya tidak ada 1000 percobaan kode sia-sia.
         setSessionStatus(sessionId, 'pairing')
-        alertAdmin(
+        deliverOwner(
           sessionId,
           `Session ${sessionId} ter-logout (${event.reason || 'perangkat dihapus'}).\n` +
             `Perlu taut ulang. Kirim SESION.${sessionId} saat siap menerima kode.`
@@ -226,8 +226,6 @@ export function createRuntime(logger) {
   // Sesi yang butuh taut ulang ditandai status `pairing`: watchdog tidak
   // membangunnya ulang tiap 3 menit, dan permintaan kode diserialkan supaya boot
   // beberapa sesi tidak menembak WhatsApp serentak (pemicu 429).
-  const ALERT_RESEND_MS = 30 * 60 * 1000
-  const alertSent = new Map() // sessionId -> at
   const PAIRING_REBUILD_MS = 15 * 60 * 1000
   const RATE_LIMIT_BACKOFF_MS = [5, 15, 30].map((m) => m * 60_000)
   let pairingChain = Promise.resolve()
@@ -235,14 +233,6 @@ export function createRuntime(logger) {
   // menggantung, sesi lain ikut menunggu. Pindah ke antrean ber-timeout kalau
   // pernah kejadian (klien sudah punya connectTimeoutMs 15 dtk).
   const withPairingSlot = (fn) => (pairingChain = pairingChain.then(fn, fn))
-
-  function alertAdmin(sessionId, text) {
-    if (!getSession(sessionId)?.admin_nohp) return
-    const at = alertSent.get(sessionId)
-    if (at && Date.now() - at < ALERT_RESEND_MS) return
-    alertSent.set(sessionId, Date.now())
-    deliverAdmin(sessionId, text)
-  }
 
   // Peringatan yang harus dibaca pemilik bot (mis. sesi ditahan menunggu
   // SESION), bukan admin sesi: kirim ke nomor owner pertama lewat klien pusat.
@@ -352,9 +342,15 @@ export function createRuntime(logger) {
       // Startup sessions have no owner chat: console only.
       codes += 1
       logger.info({ sessionId }, `Pairing ${sessionId} nomor ${displayNohp(p)}: ${formatCode(code)}`)
-      if (notify) void notify(text)
-      // Klien sesi bisa mati setelah kode terbit: kirim juga ke admin sesi.
-      forwardPairingCode(sessionId, code, text)
+      // Kode adalah untuk admin sesi; owner cukup dapat konfirmasi bahwa kode
+      // sudah dikirim, bukan ikut membaca kodenya. Sesi tanpa admin (owner QR)
+      // tetap menerima teks pairing penuh seperti sebelumnya.
+      if (getSession(sessionId)?.admin_nohp) {
+        forwardPairingCode(sessionId, code, text)
+        void notify?.(`Kode pairing telah terkirim ke admin sesi ${sessionId}.`)
+      } else if (notify) {
+        void notify(text)
+      }
     })
 
     // Re-arm: forceManual means the pending code died with its connection and
@@ -387,7 +383,6 @@ export function createRuntime(logger) {
       rateLimitStrikes.delete(sessionId)
       clearRetry()
       setSessionStatus(sessionId, 'on')
-      alertSent.delete(sessionId)
       logger.info({ sessionId }, `Paired as ${credentials.meJid}`)
       void notify?.(`Session ${sessionId} berhasil tertaut sebagai ${credentials.meJid}.`)
     })
