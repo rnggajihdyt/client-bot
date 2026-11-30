@@ -13,14 +13,15 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L0.2 Router pesan pusat** (US-003)
 - `src/icsuser/router.js`: `resolveSender(nohp)` → `{ kind: 'uplink'|'downline'|'tenant'|'stranger' }`.
-- Handler: kalau sesi pusat dan kind `stranger` → diam total; `tenant` → pesan arahan.
-- Test: 4 jenis pengirim, termasuk asing tidak dibalas.
+- Handler: asing → "Anda bukan mitra kami"; downline nonaktif → "Status mitra anda sedang nonaktif"; uplink nonaktif → "Hubungi owner ICS"; tenant → pesan arahan.
+- Penyaring "ICS": boleh jalur uplink, dilarang jalur downline/asing.
+- Test: 4 jenis pengirim + 2 status nonaktif + pembalasan asing + penyaring "ICS" per jalur.
 
 **L0.3 Antrean FIFO persisten** (US-005) — tanpa pemanggilan ICS
 - Tabel `order_queue` di DB sesi pusat; `enqueue`, `peekPerUplink`, `markDone`, `markFailed`.
 - Tabel `saldo_hold` (hanya saldo downline); helper `saldoTersedia(agenId) = saldo - hold aktif`.
 - Worker kerangka + heartbeat + restart worker + notif owner.
-- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif, hold downline mengurangi saldo tersedia, hold dilepas saat gagal.
+- Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif, hold downline mengurangi saldo tersedia, hold dilepas saat gagal, hold kedaluwarsa 15 menit.
 
 **L0.4 Pencatatan profit + komisi** (US-006, FR-22)
 - Tabel profit uplink (data markup), terpisah dari `agen.saldo`/`agen.komisi`.
@@ -29,6 +30,8 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L0.5 Pengaturan tarik profit** (US-011)
 - Setting `wd_min`, `wd_fee`; perintah owner `WDSET.MIN.NOMINAL`, `WDSET.FEE.NOMINAL`.
+- Default `wd_min`/`wd_fee` menunggu keputusan owner (diatur nanti); test pakai nilai contoh.
+- Rekening tarik: satu tersimpan per uplink, ganti tujuan per ajuan.
 - Test: tolak di bawah minimum, biaya dipotong dari profit, ajuan lama tak terpengaruh.
 
 ## Fase 1 — [blokir] OAuth + transaksi dasar

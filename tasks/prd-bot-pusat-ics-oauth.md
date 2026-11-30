@@ -1,6 +1,6 @@
 # PRD: Bot Pusat untuk Pengguna ICS (OAuth)
 
-Status: draf v6 — keputusan operator terkunci (§11). Model: saldo ICS · profit uplink (data) · saldo bot & komisi downline · ledger hold. Blok yang bergantung API ICS menunggu jawaban agent ICS (§12, 22 poin).
+Status: draf v7 — keputusan operator terkunci (§11). Model: saldo ICS · profit uplink (data) · saldo bot & komisi downline · ledger hold. Label "ICS" boleh ke uplink, dilarang ke downline/asing. Blok yang bergantung API ICS menunggu jawaban agent ICS (§12, 22 poin).
 
 ## 1. Introduction
 
@@ -61,7 +61,7 @@ Konsekuensi yang harus dijaga:
 - Tanpa apikey dan tanpa pairing untuk kubu pengguna; ikatan hanya lewat OAuth dashboard ICS.
 - Order kubu pengguna memakai API transaksi **web** ICS (bukan API reseller), dengan penanda bot + identitas uplink.
 - Harga kubu pengguna = harga ICS apa adanya; markup hanya berlaku ke downline.
-- Nomor tak terdaftar tidak pernah dibalas.
+- Nomor asing dibalas "Anda bukan mitra kami"; nomor asing yang bukan pelanggan tidak dibiarkan menggantung.
 - Format balasan transaksi identik dengan kubu penyewa.
 
 ## 4. Non-Goals
@@ -72,6 +72,7 @@ Konsekuensi yang harus dijaga:
 - Tidak ada laporan realtime.
 - Tidak mengubah format balasan order yang sudah berlaku.
 - Migrasi tenant → kubu pengguna dibuat PRD terpisah.
+- Ganti nomor utama (HP hilang) ditunda — belum ada jalur bot; ditangani admin ICS di dashboard.
 
 ## 5. Peran
 
@@ -81,11 +82,14 @@ Konsekuensi yang harus dijaga:
 | Pengguna ICS (uplink) | nomor utama dari profil ICS + nomor paralel | DB global `ics_users` |
 | Downline | nomor didaftarkan uplink via `DAFTAR` | DB sesi pusat (`agen`, tanpa akun ICS) |
 | Penyewa (tenant) | admin + nomor bot per sesi | registry sesi |
-| Asing | tidak dikenal | diam total |
+| Asing | tidak dikenal | dibalas "Anda bukan mitra kami" |
 
-Kode reseller:
-- Pengguna ICS memakai **kode reseller dari ICS** apa adanya (format ICS `RS0000X`).
-- Downline memakai format bot `RS000X`.
+Rantai:
+- Downline boleh punya downline; kedalaman **tanpa batas**.
+- Uplink mendaftarkan downline langsung di bawahnya; tiap downline boleh mendaftarkan downline sendiri.
+- Kode reseller:
+  - Pengguna ICS memakai **kode reseller dari ICS** apa adanya (format ICS `RS0000X`).
+  - Downline memakai format bot `RS000X`.
 
 ## 6. User Stories
 
@@ -119,7 +123,10 @@ Kode reseller:
 - [ ] Pesan masuk sesi pusat: cek `ics_users` + `ics_user_nomor`, lalu `agen` (downline)
 - [ ] Uplink/downline aktif → jalur kubu pengguna
 - [ ] Nomor admin tenant → balas "Ini bot pusat. Gunakan bot toko Anda" + nomor bot toko bila terdeteksi
-- [ ] Nomor asing → **diam total** (tidak dibalas, tidak ditandai dibaca, selamanya)
+- [ ] Nomor asing → balas **"Anda bukan mitra kami"** (sekali, tanpa membuka sesi transaksi)
+- [ ] Downline nonaktif → balas **"Status mitra anda sedang nonaktif"**
+- [ ] Uplink nonaktif → balas **"Hubungi owner ICS"** (kata "ICS" boleh ke uplink)
+- [ ] Kesehatan kata "ICS"/label supplier: boleh ke uplink (sudah kenal ICS), **dilarang** ke downline dan asing
 - [ ] Owner pusat tetap punya semua command owner
 - [ ] Typecheck/lint passes
 
@@ -150,9 +157,10 @@ Kode reseller:
 - [ ] **Ledger hold**: saat masuk antrean, saldo bot pembeli (downline) di-hold (bukan dipotong final) di tabel `saldo_hold`; saldo ICS belum disentuh. Order uplink tidak butuh hold (uplink tak punya saldo bot)
 - [ ] Saat POST ke ICS berhasil: hold direalisasikan (saldo bot downline dipotong), profit uplink + komisi downline dicatat, saldo ICS terpotong oleh ICS
 - [ ] Saat order gagal: hold dilepas (saldo bot downline pulih), profit/komisi tidak pernah dicatat
-- [ ] Hold kedaluwarsa (mis. antrean macet > 1 jam) → dilepas + order ditandai gagal
+- [ ] Hold kedaluwarsa (antrean macet > 15 menit) → dilepas + order ditandai gagal
 - [ ] Saldo tersedia downline = `saldo - hold aktif`
 - [ ] Posisi antrean tidak ditampilkan ke user (disamarkan); hanya log internal
+- [ ] Antrean tanpa batas panjang per uplink (tidak ada penolakan karena penuh)
 - [ ] Worker antrean macet: notifikasi owner pusat **dan** restart worker otomatis
 - [ ] Typecheck/lint passes
 
@@ -161,14 +169,15 @@ Kode reseller:
 
 **Acceptance Criteria:**
 - [ ] `DAFTAR` mendaftarkan downline tanpa akun ICS (nomor WA saja, skema `agen` di DB sesi pusat)
+- [ ] Hanya uplink/downline aktif yang bisa `DAFTAR`; downline boleh mendaftarkan downline sendiri (kedalaman tanpa batas)
 - [ ] Downline punya kolom `saldo` dan `komisi` (skema `agen` sudah mendukung, tidak perlu tabel baru)
 - [ ] `MP`, `NA`, `AKTIF`, `HAPUS`, `GPN`, `LDL` bekerja seperti tenant
-- [ ] Markup berjenjang dihitung dari rantai senior, di-snapshot saat order
+- [ ] Markup berjenjang dihitung dari seluruh rantai senior (tanpa batas level), di-snapshot saat order
 - [ ] Uplink di rantai menerima **profit** (data profit di sisi bot, bukan kolom saldo/komisi)
 - [ ] Downline di rantai menerima **komisi** (kolom `komisi`), bukan langsung saldo
 - [ ] Komisi hanya bisa jadi saldo lewat `TUKAR` (tanpa PIN, perilaku `TUKAR` yang sudah ada)
 - [ ] Downline tidak bisa tarik rekening atau pindah ke saldo ICS
-- [ ] Downline tidak melihat rincian markup di `CH`, `SAL`, `REK`, `LAP`
+- [ ] Downline tidak melihat rincian markup di `CH`, `SAL`, `REK`, `LAP`; kata "ICS" tidak muncul di balasan downline
 - [ ] Typecheck/lint passes
 
 ### US-007: Saldo bot & pencairan
@@ -178,9 +187,12 @@ Kode reseller:
 - [ ] Uplink **tidak** punya kolom saldo/komisi; profit hanya data markup di sisi bot
 - [ ] Saldo bot downline bertambah dari deposit (lewat ICS atas nama uplink) + `TUKAR` komisi
 - [ ] Saldo downline = saldo bot miliknya, tanpa pembatasan terhadap sisa saldo ICS uplink (tanggung jawab uplink)
-- [ ] Ajuan tarik rekening: **uplink saja**, dari profit, isi rekening saat mengajukan, status menunggu, admin pusat konfirmasi manual; minimum + biaya dari setting owner
+- [ ] Ajuan tarik rekening: **uplink saja**, dari profit; rekening tersimpan satu per uplink, bisa diganti tujuan saat mengajukan; status menunggu, admin pusat konfirmasi manual; minimum + biaya dari setting owner
+- [ ] `SAL` uplink menampilkan **saldo ICS + profit tersedia**
 - [ ] Pindah profit → saldo ICS: **uplink saja**, memakai API transfer ICS; gagal API = profit tidak berkurang
+- [ ] `SAL` downline menampilkan saldo + komisi; `LAP` downline tetap tersedia (tanpa rincian markup)
 - [ ] PIN wajib untuk tarik + pindah + tambah/hapus nomor paralel (TUKAR tidak perlu PIN)
+- [ ] Lupa PIN → ulangi OAuth dari dashboard untuk set PIN baru; tidak ada lock karena PIN salah
 - [ ] Typecheck/lint passes
 
 ### US-008: Nomor paralel
@@ -214,7 +226,7 @@ Kode reseller:
 - [ ] Dapat difilter rentang tanggal
 - [ ] Dikirim ke chat owner pusat saja
 - [ ] Manual: perintah `LAPICS[HARI|BULAN|YYYY-MM-DD|DD-MM-YYYY]`
-- [ ] Otomatis: dikirim ke chat owner tiap tanggal 1 (bulan sebelumnya)
+- [ ] Otomatis: dikirim ke chat owner tiap tanggal 1 pukul 00:00 WIB (bulan sebelumnya)
 - [ ] Typecheck/lint passes
 
 ### US-011: Pengaturan tarik saldo oleh owner
@@ -232,7 +244,8 @@ Kode reseller:
 - FR-1: DB global `ics_users` + `ics_user_nomor`; semua nomor bentuk `0…`.
 - FR-2: OAuth authorization-code; server bot client; `state` sekali pakai; PIN diisi saat OAuth.
 - FR-3: Callback memetakan akun ICS → nomor utama; konflik ditolak.
-- FR-4: Router pusat: uplink/downline → transaksi; admin tenant → arahan; asing → diam.
+- FR-4: Router pusat: uplink/downline → transaksi; admin tenant → arahan; asing → balas "Anda bukan mitra kami"; downline nonaktif → "Status mitra anda sedang nonaktif"; uplink nonaktif → "Hubungi owner ICS".
+- FR-4b: Kata "ICS" hanya boleh muncul di balasan ke uplink; dilarang di balasan downline dan asing.
 - FR-5: Order memakai API transaksi web ICS dengan field penanda bot + identitas uplink.
 - FR-6: Katalog global; CND ikut, tanpa perlakuan khusus.
 - FR-7: Status: webhook utama + poll cadangan; idempoten per ref.
@@ -255,7 +268,9 @@ Kode reseller:
 ## 8. Design Considerations
 
 - Sesi pusat = sesi bootstrap owner (tanpa `admin_nohp`). Router tidak boleh mengubah arti `isOwnerSession`.
-- Handler punya gerbang `UNKNOWN_SENDER_MODE`; untuk sesi pusat dipaksa `ignore` pada jalur kubu pengguna agar asing diam, tanpa mengubah perilaku tenant.
+- Handler punya gerbang `UNKNOWN_SENDER_MODE`; untuk sesi pusat dipaksa membalas "Anda bukan mitra kami" pada nomor asing (jalur kubu pengguna), tanpa mengubah perilaku tenant.
+- Penyaring label "ICS": boleh di jalur uplink; dipaksa `stripSupplierLabel` di jalur downline dan asing.
+- Rantai tanpa batas: setiap agen menyimpan `senior_id` hingga uplink sebagai root; snapshot rantai saat order.
 - Modul baru di `src/icsuser/`; kubu penyewa tak disentuh.
 - Format order tetap `formatOrderStatus` dan `settledText`.
 - Downline memakai skema `agen` yang ada di DB sesi pusat; uplink ICS disimpan di DB global dan direferensikan sebagai root rantai markup.
@@ -280,8 +295,8 @@ Kode reseller:
 
 - Pengguna ICS bisa transaksi < 1 menit setelah klik tombol di dashboard ICS.
 - Nol order dobel akibat POST diulang.
-- Nol balasan ke nomor asing.
-- Nol kebocoran kata "ICS"/nama supplier dan nol kebocoran markup ke downline.
+- Nol balasan transaksi ke nomor asing (asing hanya dapat "Anda bukan mitra kami").
+- Nol kebocoran kata "ICS"/nama supplier ke downline/asing, nol kebocoran markup ke downline.
 - Antrean tidak membuat user melihat error limit.
 
 ## 11. Keputusan Operator (dikunci)
@@ -301,6 +316,15 @@ Kode reseller:
 13. **API ICS wajib memotong total harga** (harga final termasuk markup), bukan harga dasar.
 14. **Gateway = sebutan sistem ICS**; deposit tetap lewat API ICS. Detail masuk topik AGENT ICS.
 15. **Ledger hold** memisahkan "dipesan" dari "terpotong".
+16. **Sesi pusat** = sesi bootstrap owner (tanpa `admin_nohp`). Uplink mendaftarkan downline sendiri; downline boleh punya downline, kedalaman tanpa batas.
+17. **Nomor asing** dibalas "Anda bukan mitra kami". **Downline nonaktif** → "Status mitra anda sedang nonaktif". **Uplink nonaktif** → "Hubungi owner ICS".
+18. **Kata "ICS" boleh ke uplink** (sudah kenal ICS), **dilarang** ke downline (agar tak berpindah ke ICS) dan asing.
+19. **Ganti nomor utama** ditunda; ditangani admin ICS di dashboard.
+20. **Lupa PIN** → OAuth ulang. **Tanpa lock** karena PIN salah.
+21. **`SAL` uplink** = saldo ICS + profit tersedia; **`SAL` downline** = saldo + komisi. `LAP` downline tetap ada.
+22. **Hold kedaluwarsa** 15 menit; antrean tanpa batas panjang.
+23. **Rekening tarik**: satu rekening tersimpan per uplink, bisa ganti tujuan tiap ajuan.
+24. **Laporan otomatis** tiap tanggal 1 pukul 00:00 WIB.
 
 ## 12. Pertanyaan untuk agent ICS (perantara: owner)
 
