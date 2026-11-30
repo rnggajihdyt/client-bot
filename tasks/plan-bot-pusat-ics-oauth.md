@@ -24,9 +24,10 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 - Test: FIFO per uplink, restart mempertahankan antrean, heartbeat macet memicu notif, hold downline mengurangi saldo tersedia, hold dilepas saat gagal, hold kedaluwarsa 15 menit.
 
 **L0.4 Pencatatan profit + komisi** (US-006, FR-22)
-- Tabel profit uplink (data markup), terpisah dari `agen.saldo`/`agen.komisi`.
-- Helper: catat profit uplink + `addKomisi` downline sekali, dipanggil saat POST sukses.
-- Test: order sukses → profit tercatat + komisi downline naik; order gagal → tidak ada pencatatan.
+- Tabel profit uplink (data markup, dipotong keluar), terpisah dari `agen.saldo`/`agen.komisi`.
+- Sub-ledger alokasi di atas saldo ICS U; helper catat profit + `addKomisi` downline sekali, dipanggil saat **final SUKSES**.
+- Invarian: sub-ledger bot ≤ saldo ICS U.
+- Test: order sukses final → profit tercatat + komisi downline naik, sub-ledger masih ≤ saldo U; order pending → belum dicatat; order gagal → tidak ada pencatatan.
 
 **L0.5 Pengaturan tarik profit** (US-011)
 - Setting `wd_min`, `wd_fee`; perintah owner `WDSET.MIN.NOMINAL`, `WDSET.FEE.NOMINAL`.
@@ -44,12 +45,12 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 **L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.11 (pesan limit persis)
 **L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh §12 no.14, 18, 22
-**L2.3 Transfer profit → saldo ICS** (US-007) — butuh §12 no.15
+**L2.3 Pencairan profit (tarik rekening)** (US-007) — tanpa API ICS; pembayaran diproses owner. Butuh keputusan `wd_min`/`wd_fee`
 **L2.4 Deposit downline via API ICS** (US-009) — butuh §12 no.16–18
 
 ## Fase 2b — Prasyarat mutlak
 
-**[blokir] Amount total di API order** (§12 no.7, 18). Tanpa ini, markup tertinggal di saldo ICS dan terjadi uang dobel. Jangan mulai Fase 2 sebelum ini jelas.
+**[blokir] Nominal potong di API order** (§12 no.7, 7b, 18). Bot harus bisa menentukan potong = modal + profit, sementara markup komisi tidak dipotong (tetap di saldo U sebagai alokasi). Tanpa ini, akuntansi tidak seimbang. Jangan mulai Fase 2 sebelum ini jelas.
 
 ## Fase 3 — Pelengkap
 

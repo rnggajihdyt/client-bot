@@ -1,6 +1,6 @@
 # PRD: Bot Pusat untuk Pengguna ICS (OAuth)
 
-Status: draf v7 — keputusan operator terkunci (§11). Model: saldo ICS · profit uplink (data) · saldo bot & komisi downline · ledger hold. Label "ICS" boleh ke uplink, dilarang ke downline/asing. Blok yang bergantung API ICS menunggu jawaban agent ICS (§12, 22 poin).
+Status: draf v8 — model uang final: ICS potong **modal + profit U**, markup komisi **tetap di saldo U** (alokasi sub-ledger bot). Profit/komisi dicatat saat final SUKSES. Label "ICS" boleh ke uplink, dilarang ke downline/asing. Menunggu jawaban agent ICS (§12, 23 poin).
 
 ## 1. Introduction
 
@@ -12,47 +12,66 @@ Kubu penyewa tidak diubah; kedua kubu hidup berdampingan.
 
 ## 2. Model Uang (inti desain)
 
-Empat hal yang harus dipisah tegas:
+Uang nyata ada di **saldo akun ICS uplink**. Di atasnya bot menjaga **sub-ledger alokasi** (siapa pemilik bagian mana). Empat hal yang harus dipisah tegas:
 
-| Hal | Pemilik | Diisi | Dipakai |
-|---|---|---|---|
-| Saldo ICS | akun ICS uplink | deposit (API/gateway ICS) | modal setiap order di rantai mana pun |
-| Profit uplink | uplink | markup order downline di bawahnya, dicatat sebagai **data** di bot | tarik rekening / pindah ke saldo ICS |
-| Saldo bot | downline (tanpa akun ICS) | deposit (lewat ICS atas nama uplink) + TUKAR komisi | order; **tidak bisa** tarik ke rekening |
-| Komisi | downline | markup order downline di bawahnya | **hanya** TUKAR → saldo bot |
+| Hal | Pemilik | Backing | Diisi | Dipakai |
+|---|---|---|---|---|
+| Saldo ICS | akun ICS uplink | uang nyata di ICS | deposit | modal setiap order di rantai mana pun |
+| Profit uplink | uplink | **dipotong keluar** ke kas owner saat order | markup order downline | tarik ke rekening (diproses owner) |
+| Saldo bot | downline (tanpa akun ICS) | **tetap di saldo ICS U** (alokasi) | deposit + TUKAR komisi | order; **tidak bisa** tarik ke rekening |
+| Komisi | downline | **tetap di saldo ICS U** (alokasi) | markup order downline | **hanya** TUKAR → saldo bot |
+
+### Prinsip inti: "potong modal + profit, markup komisi tetap di saldo U"
+
+Saat order, dibayar harga final (`modal + markup`). Yang **benar-benar dipotong keluar** dari saldo ICS U hanya:
+
+- **modal** → hangus ke provider, dan
+- **profit uplink** → dipisah ke kas owner.
+
+**Markup komisi downline TIDAK dipotong.** Uangnya **tetap di saldo ICS U**, hanya ditandai lewat sub-ledger bot sebagai milik downline penerima. Jadi setiap rupiah saldo bot downline (dan setiap komisi) **terbacking 100% oleh uang nyata di saldo ICS U**. Tidak ada uang kosong.
 
 Aturan tiap bagian:
 
-- **Saldo ICS** hanya dimiliki uplink (akun ICS). Semua order di rantai memotong saldo ICS uplink sebesar harga final.
-- **Profit uplink bukan saldo tersimpan.** Uplink **tidak** punya kolom `saldo`/`komisi`. Markup dicatat sebagai data profit di sisi bot; dasar tarik rekening / pindah ke saldo ICS.
-- **Saldo bot** hanya milik downline. Dipakai order dan di-TUKAR (komisi → saldo). Downline **tidak** bisa tarik rekening atau pindah ke saldo ICS.
-- **Komisi** bukan uang nyata. Hanya bisa jadi saldo via `TUKAR` (tanpa PIN).
-- Secara tidak tertulis saldo downline tidak boleh melebihi saldo ICS uplink. Ini tanggung jawab uplink; bot tidak menegakkannya.
+- **Saldo ICS** = uang nyata milik akun uplink. Semua order memakai saldo ini.
+- **Profit uplink bukan saldo bot.** Tidak ada kolom `saldo`/`komisi` untuk uplink. Profit dipotong keluar saat order dan dicatat sebagai data; pencairannya diproses owner.
+- **Saldo bot & komisi downline** hanya label di sub-ledger bot; fisiknya selalu di saldo ICS U. `TUKAR` hanya memindahkan label komisi → saldo bot, **tidak** memindahkan uang.
+- **Downline tak bisa tarik rekening** (hanya order + TUKAR).
 
 ### Alur downline berjenjang (contoh 3 level)
 
-Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.000, markup tiap level 1.000.
+Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.000, markup tiap level 1.000. Saldo ICS U awal **10.000** (deposit D3).
+
+| Langkah | Saldo ICS U | Sub-ledger bot |
+|---|---|---|
+| Awal | 10.000 | D3 saldo 10.000 |
+| D3 order; harga final 8.000 | | |
+| ICS potong **6.000** = modal 5.000 (hangus) + profit U 1.000 (ke kas owner) | **4.000** | D3 saldo → 2.000 |
+| Markup komisi 2.000 **tetap di saldo U** (alokasi) | 4.000 | D1 komisi 1.000, D2 komisi 1.000 |
+| Cek | 4.000 = D3 2.000 + D1 1.000 + D2 1.000 ✅ | |
+| D1 `TUKAR` | tetap 4.000 (hanya ganti label) | D1 komisi 1.000 → saldo bot 1.000 |
+| D1 order final 1.000 | potong sesuai komposisi order berikutnya | D1 saldo → 0 |
 
 | Langkah | Angka |
 |---|---|
 | Harga yang dilihat & dibayar D3 | 8.000 (5.000 + 1.000 + 1.000 + 1.000) |
-| Bot POST ke ICS memakai token **U** | potong **8.000** dari saldo ICS U |
-| Saat POST **sukses**: profit & komisi dibagikan | U profit +1.000 (data), D1 komisi +1.000, D2 komisi +1.000 |
-| D3 (pembeli) | komisi 0, saldo bot -8.000 |
+| Yang dipotong keluar dari saldo U | 6.000 (modal 5.000 + profit U 1.000) |
+| Yang tetap di saldo U (alokasi komisi) | 2.000 (D1 1.000 + D2 1.000) |
+| Profit U | 1.000, ke kas owner (bukan saldo bot) |
 | Mutasi D3 di `REK` | `Beli <KODE> <tujuan> 8.000` — harga final, tanpa rincian modal/markup |
-| Order gagal | tidak ada profit/komisi dibagikan (masih di-hold); saldo bot D3 dipulihkan |
+| Order gagal (final) | tidak ada yang dipotong; hold D3 dilepas; saldo utuh |
 
 ### Alur deposit downline
 
 1. D3 deposit 10.000 lewat API ICS atas nama **U**.
 2. ICS konfirmasi ke bot → **saldo ICS U +10.000**.
-3. Bot juga menambah **saldo bot D3 +10.000** (dana yang disisihkan untuknya).
-4. D3 order → saldo bot D3 berkurang, saldo ICS U berkurang pada jumlah yang sama.
+3. Bot menambah **saldo bot D3 +10.000** di sub-ledger (alokasi atas saldo U itu).
+4. D3 order → saldo bot D3 berkurang, dan saldo ICS U berkurang sebesar modal + profit; markup komisi tetap.
 
 Konsekuensi yang harus dijaga:
 
-- Kalau saldo ICS uplink tidak cukup, order **gagal**; saldo bot mitra dipulihkan.
-- Profit/komisi baru dibagikan **setelah POST sukses**; hold dulu, tanpa penarikan ulang.
+- Sub-ledger bot **harus selalu** ≤ saldo ICS U (karena ia hanya label atas uang U). Selisihnya adalah profit yang sudah dipotong.
+- Kalau saldo ICS U tidak cukup, order **gagal**; saldo bot mitra dipulihkan.
+- Profit/komisi baru dicatat **setelah status final SUKSES** (webhook/poll), bukan saat POST 200 pending; tanpa penarikan ulang.
 - Uplink nonaktif tidak memblokir downline (harga penuh, tetap jalan).
 
 ## 3. Goals
@@ -137,13 +156,14 @@ Rantai:
 - [ ] Katalog global apa adanya, produk CND ikut (perlakuan sama seperti produk lain)
 - [ ] Order dikirim ke API transaksi **web** ICS dengan penanda "via bot" + identitas uplink
 - [ ] Uplink: bayar harga ICS. Downline: bayar harga ICS + markup rantai uplink
-- [ ] Saldo ICS dipotong sebesar harga final yang dibayar mitra
-- [ ] Profit uplink + komisi downline **dicatat saat POST sukses** (snapshot rantai saat order), bukan saat enqueue
+- [ ] Saldo ICS dipotong = **modal + profit uplink**; markup komisi downline **tetap di saldo ICS U** sebagai alokasi (tidak dipotong)
+- [ ] Profit uplink + komisi downline dicatat **saat status final SUKSES** (webhook/poll, snapshot rantai saat order), bukan saat enqueue maupun saat POST 200 pending
+- [ ] POST 200 = status `in_flight`/pending: hold tetap, profit/komisi belum dicatat
 - [ ] Mutasi mitra hanya menampilkan harga final (tanpa rincian modal/markup)
 - [ ] Balasan proses/sukses/gagal identik format kubu penyewa
 - [ ] Status akhir: webhook ICS utama, poll `GET` per ref cadangan, idempoten
 - [ ] Alasan gagal lewat `cleanSupplierReason` (tanpa label supplier, tanpa info refund internal)
-- [ ] Order gagal: tidak ada profit/komisi yang dibagikan; saldo downline dipulihkan
+- [ ] Order gagal (final): tidak ada profit/komisi yang dicatat; hold downline dilepas
 - [ ] Typecheck/lint passes
 
 ### US-005: Antrean per uplink (FIFO, disamarkan)
@@ -155,9 +175,10 @@ Rantai:
 - [ ] Saat order kena limit: order berikutnya ditahan di antrean, bukan dibalas error
 - [ ] User menerima balasan `… akan diproses @HH:MM …` saat masuk antrean (sama seperti sukses masuk)
 - [ ] **Ledger hold**: saat masuk antrean, saldo bot pembeli (downline) di-hold (bukan dipotong final) di tabel `saldo_hold`; saldo ICS belum disentuh. Order uplink tidak butuh hold (uplink tak punya saldo bot)
-- [ ] Saat POST ke ICS berhasil: hold direalisasikan (saldo bot downline dipotong), profit uplink + komisi downline dicatat, saldo ICS terpotong oleh ICS
-- [ ] Saat order gagal: hold dilepas (saldo bot downline pulih), profit/komisi tidak pernah dicatat
-- [ ] Hold kedaluwarsa (antrean macet > 15 menit) → dilepas + order ditandai gagal
+- [ ] POST 200 pending: status antrean `in_flight`, hold **tetap**, profit/komisi **belum** dicatat
+- [ ] Status final SUKSES: hold diselesaikan (saldo bot downline dipotong), profit uplink + komisi downline dicatat, saldo ICS terpotong oleh ICS
+- [ ] Status final GAGAL: hold dilepas (saldo bot downline pulih), profit/komisi tidak pernah dicatat
+- [ ] Hold kedaluwarsa (antrean macet > 15 menit) **hanya untuk status `queued`**; order `in_flight` tidak pernah auto-release
 - [ ] Saldo tersedia downline = `saldo - hold aktif`
 - [ ] Posisi antrean tidak ditampilkan ke user (disamarkan); hanya log internal
 - [ ] Antrean tanpa batas panjang per uplink (tidak ada penolakan karena penuh)
@@ -173,8 +194,8 @@ Rantai:
 - [ ] Downline punya kolom `saldo` dan `komisi` (skema `agen` sudah mendukung, tidak perlu tabel baru)
 - [ ] `MP`, `NA`, `AKTIF`, `HAPUS`, `GPN`, `LDL` bekerja seperti tenant
 - [ ] Markup berjenjang dihitung dari seluruh rantai senior (tanpa batas level), di-snapshot saat order
-- [ ] Uplink di rantai menerima **profit** (data profit di sisi bot, bukan kolom saldo/komisi)
-- [ ] Downline di rantai menerima **komisi** (kolom `komisi`), bukan langsung saldo
+- [ ] Uplink di rantai menerima **profit** (data profit di sisi bot, dipotong keluar dari saldo U, bukan kolom saldo/komisi)
+- [ ] Downline di rantai menerima **komisi** (label di sub-ledger bot; fisiknya tetap di saldo ICS U)
 - [ ] Komisi hanya bisa jadi saldo lewat `TUKAR` (tanpa PIN, perilaku `TUKAR` yang sudah ada)
 - [ ] Downline tidak bisa tarik rekening atau pindah ke saldo ICS
 - [ ] Downline tidak melihat rincian markup di `CH`, `SAL`, `REK`, `LAP`; kata "ICS" tidak muncul di balasan downline
@@ -184,14 +205,14 @@ Rantai:
 **Description:** Sebagai pengguna ICS, saya bisa merealisasikan profit; sebagai downline, saya bisa memakai saldo.
 
 **Acceptance Criteria:**
-- [ ] Uplink **tidak** punya kolom saldo/komisi; profit hanya data markup di sisi bot
-- [ ] Saldo bot downline bertambah dari deposit (lewat ICS atas nama uplink) + `TUKAR` komisi
+- [ ] Uplink **tidak** punya kolom saldo/komisi; profit hanya data markup di sisi bot (dipotong keluar saat order, dibayar owner)
+- [ ] Saldo bot downline bertambah dari deposit (lewat ICS atas nama uplink) + `TUKAR` komisi; fisiknya tetap di saldo ICS U
 - [ ] Saldo downline = saldo bot miliknya, tanpa pembatasan terhadap sisa saldo ICS uplink (tanggung jawab uplink)
-- [ ] Ajuan tarik rekening: **uplink saja**, dari profit; rekening tersimpan satu per uplink, bisa diganti tujuan saat mengajukan; status menunggu, admin pusat konfirmasi manual; minimum + biaya dari setting owner
+- [ ] Ajuan tarik rekening: **uplink saja**, dari profit; rekening tersimpan satu per uplink, bisa diganti tujuan saat mengajukan; status menunggu, admin/owner pusat proses pembayaran; minimum + biaya dari setting owner
 - [ ] `SAL` uplink menampilkan **saldo ICS + profit tersedia**
-- [ ] Pindah profit → saldo ICS: **uplink saja**, memakai API transfer ICS; gagal API = profit tidak berkurang
+- [ ] Profit sudah dipotong keluar dari saldo U saat order, jadi **tidak perlu** fitur "pindah profit → saldo ICS"; pencairan hanya tarik ke rekening yang diproses owner
 - [ ] `SAL` downline menampilkan saldo + komisi; `LAP` downline tetap tersedia (tanpa rincian markup)
-- [ ] PIN wajib untuk tarik + pindah + tambah/hapus nomor paralel (TUKAR tidak perlu PIN)
+- [ ] PIN wajib untuk tarik + tambah/hapus nomor paralel (TUKAR tidak perlu PIN)
 - [ ] Lupa PIN → ulangi OAuth dari dashboard untuk set PIN baru; tidak ada lock karena PIN salah
 - [ ] Typecheck/lint passes
 
@@ -251,19 +272,20 @@ Rantai:
 - FR-7: Status: webhook utama + poll cadangan; idempoten per ref.
 - FR-8: Alasan gagal selalu `cleanSupplierReason`.
 - FR-9: Harga uplink = harga ICS; harga downline = harga ICS + markup rantai.
-- FR-10: Saldo ICS dipotong sebesar harga final; profit uplink (data) + komisi downline rantai dicatat saat POST sukses; mutasi mitra = harga final saja.
+- FR-10: Saldo ICS dipotong **modal + profit uplink**; markup komisi downline **tetap di saldo ICS U** (alokasi sub-ledger). Profit + komisi dicatat saat **final SUKSES**; mutasi mitra = harga final saja.
 - FR-11: Antrean FIFO persisten per uplink; deteksi limit dari pesan ICS; hold saldo downline saat masuk antrean; disamarkan sebagai "diproses".
-- FR-12: Saldo bot hanya milik downline: deposit + TUKAR komisi; hanya order + TUKAR, tanpa tarik rekening/pindah. Uplink hanya profit (tarik/pindah).
+- FR-12: Saldo bot hanya milik downline: deposit + TUKAR komisi; hanya order + TUKAR, tanpa tarik rekening. Fisiknya tetap di saldo ICS U. Uplink hanya profit (tarik ke rekening).
 - FR-13: Nomor paralel tanpa batas; satu akun ICS per nomor.
 - FR-14: Deposit downline lewat API ICS → saldo ICS uplink + saldo bot downline (atomik).
-- FR-15: PIN wajib untuk tarik + pindah + tambah/hapus nomor; `TUKAR` tanpa PIN.
+- FR-15: PIN wajib untuk tarik + tambah/hapus nomor; `TUKAR` tanpa PIN.
 - FR-16: Laporan akhir periode per akun ICS, manual (`LAPICS`) + otomatis tanggal 1, ke chat owner.
 - FR-17: Minimum & biaya tarik profit diatur owner (setting per deployment).
 - FR-18: Worker antrean macet → notifikasi owner + restart otomatis.
 - FR-19: Uplink nonaktif tidak memblokir downline; downline tetap bayar harga penuh.
-- FR-20: Ledger hold `saldo_hold`: saldo tersedia downline = `saldo - hold aktif`; hold dilepas saat gagal/kedaluwarsa.
-- FR-21: Uplink tidak punya kolom saldo/komisi; profit hanya data markup. Saldo downline tanpa pembatasan terhadap saldo ICS uplink (tanggung jawab uplink).
-- FR-22: Rantai komisi: uplink menerima profit (data), downline menerima komisi; dibagikan sekali saat POST sukses.
+- FR-20: Ledger hold `saldo_hold`: saldo tersedia downline = `saldo - hold aktif`; hold dilepas saat final gagal; auto-release 15 menit hanya untuk status `queued`.
+- FR-21: Uplink tidak punya kolom saldo/komisi; profit hanya data markup (dipotong keluar saat order). Saldo downline tanpa pembatasan terhadap saldo ICS uplink (tanggung jawab uplink).
+- FR-22: Rantai: uplink menerima profit (dipotong keluar), downline menerima komisi (alokasi di saldo U); dicatat sekali saat **final SUKSES**, bukan saat POST pending.
+- FR-23: Sub-ledger bot (saldo bot + komisi downline) harus selalu ≤ saldo ICS U. Ini invarian wajib.
 
 ## 8. Design Considerations
 
@@ -274,22 +296,24 @@ Rantai:
 - Modul baru di `src/icsuser/`; kubu penyewa tak disentuh.
 - Format order tetap `formatOrderStatus` dan `settledText`.
 - Downline memakai skema `agen` yang ada di DB sesi pusat; uplink ICS disimpan di DB global dan direferensikan sebagai root rantai markup.
-- Profit uplink **tidak** memakai kolom `agen.saldo`/`agen.komisi`; dicatat di tabel data profit bot (lewat catatan transaksi) dan direferensikan saat tarik/pindah.
+- Profit uplink **tidak** memakai kolom `agen.saldo`/`agen.komisi`; dicatat di tabel data profit bot (lewat catatan transaksi) dan dicairkan lewat owner.
+- Sub-ledger bot menjaga alokasi saldo bot + komisi downline **di atas** saldo ICS U; tidak ada tabel uang terpisah, hanya catatan alokasi.
 
 ## 9. Technical Considerations
 
 - Batas rate API web ICS belum diketahui → pertanyaan ke agent ICS.
 - Antrean persisten: tabel `order_queue` di DB sesi pusat, worker tunggal, `SELECT ... WHERE status='queued' ORDER BY id` per uplink.
 - Mutasi downline tidak boleh memperlihatkan `markup_admin`/`markup_total`; hanya `harga_efektif`.
-- Token OAuth perlu refresh token agar bot bisa bertindak atas nama uplink tanpa interaksi ulang.
+- Token OAuth perlu refresh token; `access_token`/`refresh_token` **dienkripsi at-rest** (mis. AES-256-GCM, key di `.env`), `token_ref` tidak masuk log.
 - Deteksi nomor tenant memakai registry (`admin_nohp`, `pairing_phone`).
 - Setting `wd_min` / `wd_fee` disimpan di DB sesi pusat; perintah owner untuk mengubahnya.
 - Worker antrean dipantau heartbeat; macet → log + notif owner + restart worker (bukan restart proses bot).
-- Tabel `saldo_hold`: `agen_id`, `id_trx`, `nominal`, `created_at`, `status` (`held|settled|released`). Sumber kebenaran saldo downline yang boleh dibelanjakan.
+- Tabel `saldo_hold`: `agen_id`, `id_trx`, `nominal`, `created_at`, `status` (`held|in_flight|settled|released`). Sumber kebenaran saldo downline yang boleh dibelanjakan.
 - Downline memakai ulang skema `agen` (`saldo` + `komisi` + `addKomisi` + `TUKAR`); uplink memakai tabel profit terpisah, tanpa kolom saldo/komisi.
-- Uplink & downline menyumbang ke rantai: uplink menyumbang **profit** (data), downline menyumbang **komisi**. Keduanya dicatat sekali saat POST sukses.
+- Uplink & downline menyumbang ke rantai: uplink menyumbang **profit** (dipotong keluar), downline menyumbang **komisi** (alokasi di saldo U). Keduanya dicatat sekali saat **final SUKSES**.
 - Deposit downline lewat API ICS (gateway = sebutan sistem ICS). Detail endpoint/webhook masuk topik AGENT ICS.
-- Prasyarat keras: API order ICS harus menerima **jumlah tagihan total** (harga final), bukan harga dasar. Kalau tidak, selisih markup tertinggal di saldo ICS → uang dobel.
+- **Model potong**: API order ICS memotong **modal + profit** dari saldo U; markup komisi **tidak** dipotong dan dipertahankan di saldo U sebagai alokasi. Invarian: sub-ledger bot ≤ saldo ICS U.
+- Auto-release hold 15 menit **hanya** untuk status `queued`; order `in_flight` tidak pernah di-auto-release.
 
 ## 10. Success Metrics
 
@@ -302,29 +326,29 @@ Rantai:
 ## 11. Keputusan Operator (dikunci)
 
 1. **Mutasi downline**: `Beli <KODE> <tujuan>` + nominal final. Tanpa rincian modal/markup.
-2. **Uplink tidak punya saldo bot/komisi**: hanya punya **data markup** (profit) di sisi bot.
-3. **Profit uplink dicatat sebagai data**, bukan kolom saldo. Realisasi via tarik rekening atau pindah ke saldo ICS.
-4. **Pindah profit → ICS**: tanpa minimum, tanpa biaya.
-5. **Tarik ke rekening**: hanya uplink, dari profit; minimum + biaya **dapat diatur owner** (setting per deployment), proses manual admin pusat.
-6. **Downline punya `saldo` + `komisi`**: `TUKAR` (tanpa PIN) jadi saldo; tidak bisa tarik rekening. Saldo downline wajib ada karena downline juga deposit; deposit lewat API ICS atas nama uplink, tampil sebagai saldo downline di bot.
+2. **Uplink tidak punya saldo bot/komisi**: profit = data markup; dipotong keluar saat order dan dibayar owner.
+3. **Model potong (final)**: ICS memotong **modal + profit U** dari saldo U. Markup komisi downline **tidak** dipotong; tetap di saldo U sebagai alokasi sub-ledger bot. Contoh 8.000 = potong 6.000 (modal 5.000 + profit 1.000), 2.000 komisi tetap di saldo U.
+4. **Tidak ada "pindah profit → saldo ICS"**: profit sudah dipotong keluar saat order. Realisasi hanya tarik ke rekening.
+5. **Tarik ke rekening**: hanya uplink, dari profit; minimum + biaya **dapat diatur owner** (setting per deployment), pembayaran diproses owner.
+6. **Downline punya `saldo` + `komisi`**: `TUKAR` (tanpa PIN) hanya memindahkan label komisi → saldo bot; uangnya sudah ada di saldo U. Tidak bisa tarik rekening. Deposit lewat API ICS atas nama uplink.
 7. **Uplink nonaktif**: downline tetap bisa transaksi harga penuh (sama seperti tenant).
 8. **Laporan**: manual (`LAPICS[rentang]`) **dan** otomatis tiap tanggal 1 ke chat owner.
 9. **Worker antrean macet**: notifikasi ke owner pusat + restart worker otomatis.
-10. **Hold dulu, bagi kemudian**: profit/komisi baru dicatat saat POST sukses; tanpa penarikan ulang.
+10. **Hold dulu, bagi saat final SUKSES**: profit/komisi baru dicatat saat status final sukses (webhook/poll), bukan saat POST 200 pending; tanpa penarikan ulang.
 11. **Saldo tersedia downline** = `saldo − hold aktif`; order uplink tidak butuh hold.
-12. **Saldo downline tak boleh melebihi saldo ICS uplink** secara tak tertulis; tanggung jawab uplink, bot tidak menegakkan.
-13. **API ICS wajib memotong total harga** (harga final termasuk markup), bukan harga dasar.
-14. **Gateway = sebutan sistem ICS**; deposit tetap lewat API ICS. Detail masuk topik AGENT ICS.
-15. **Ledger hold** memisahkan "dipesan" dari "terpotong".
-16. **Sesi pusat** = sesi bootstrap owner (tanpa `admin_nohp`). Uplink mendaftarkan downline sendiri; downline boleh punya downline, kedalaman tanpa batas.
-17. **Nomor asing** dibalas "Anda bukan mitra kami". **Downline nonaktif** → "Status mitra anda sedang nonaktif". **Uplink nonaktif** → "Hubungi owner ICS".
-18. **Kata "ICS" boleh ke uplink** (sudah kenal ICS), **dilarang** ke downline (agar tak berpindah ke ICS) dan asing.
-19. **Ganti nomor utama** ditunda; ditangani admin ICS di dashboard.
-20. **Lupa PIN** → OAuth ulang. **Tanpa lock** karena PIN salah.
-21. **`SAL` uplink** = saldo ICS + profit tersedia; **`SAL` downline** = saldo + komisi. `LAP` downline tetap ada.
-22. **Hold kedaluwarsa** 15 menit; antrean tanpa batas panjang.
-23. **Rekening tarik**: satu rekening tersimpan per uplink, bisa ganti tujuan tiap ajuan.
-24. **Laporan otomatis** tiap tanggal 1 pukul 00:00 WIB.
+12. **Invarian**: sub-ledger bot (saldo bot + komisi downline) tidak boleh melebihi saldo ICS U. Ini bukan aturan "tanggung jawab uplink"; ini konsistensi akuntansi bot.
+13. **Gateway = sebutan sistem ICS**; deposit tetap lewat API ICS. Detail masuk topik AGENT ICS.
+14. **Ledger hold** memisahkan "dipesan" (`queued`/`in_flight`) dari "terpotong" (`settled`).
+15. **Sesi pusat** = sesi bootstrap owner (tanpa `admin_nohp`). Uplink mendaftarkan downline sendiri; downline boleh punya downline, kedalaman tanpa batas.
+16. **Nomor asing** dibalas "Anda bukan mitra kami". **Downline nonaktif** → "Status mitra anda sedang nonaktif". **Uplink nonaktif** → "Hubungi owner ICS".
+17. **Kata "ICS" boleh ke uplink** (sudah kenal ICS), **dilarang** ke downline (agar tak berpindah ke ICS) dan asing.
+18. **Ganti nomor utama** ditunda; ditangani admin ICS di dashboard.
+19. **Lupa PIN** → OAuth ulang. **Tanpa lock** karena PIN salah.
+20. **`SAL` uplink** = saldo ICS + profit tersedia; **`SAL` downline** = saldo + komisi. `LAP` downline tetap ada.
+21. **Hold kedaluwarsa** 15 menit hanya untuk `queued`; antrean tanpa batas panjang.
+22. **Rekening tarik**: satu rekening tersimpan per uplink, bisa ganti tujuan tiap ajuan.
+23. **Laporan otomatis** tiap tanggal 1 pukul 00:00 WIB.
+24. **Token OAuth dienkripsi at-rest**; auto-release hold tidak menyentuh order `in_flight`.
 
 ## 12. Pertanyaan untuk agent ICS (perantara: owner)
 
@@ -337,7 +361,8 @@ Rantai:
 ### API transaksi web
 5. Path, method, body lengkap endpoint transaksi yang dipakai checkout web?
 6. Field penanda "via bot" + identitas uplink: nama field, tipe, wajib/tidak? Sudah ada atau perlu dibuat?
-7. **Apakah endpoint transaksi menerima jumlah tagihan (amount/price) dari pemanggil?** Wajib untuk memotong total harga final, bukan harga dasar. Kalau ada: nama field, boleh lebih besar dari harga produk?
+7. **Apakah endpoint transaksi menerima nominal tagihan dari pemanggil**, agar bot bisa menentukan **jumlah potong = modal + profit** (markup komisi tidak ikut dipotong)? Nama field, dan bolehkah berbeda dari harga produk?
+7b. **Ke mana markup komisi (yang tidak dipotong) disimpan?** Kami berasumsi tetap di saldo akun U sebagai alokasi (bot yang menjaga sub-ledger). Konfirmasi bahwa ICS tidak memotongnya dan tidak menghitungnya sebagai pendapatan ICS.
 8. Menerima `ref_id_custom`? Idempoten terhadap ref sama?
 9. Endpoint status per ref: path + field (`status`, `sn`, `message`)?
 10. Webhook/callback: tersedia? signature/HMAC? retry policy?
@@ -347,10 +372,10 @@ Rantai:
 
 ### Uang
 14. Endpoint saldo uplink: path + field?
-15. API transfer profit → saldo ICS: ada? path, body, idempoten?
+15. Pencairan profit: karena profit dipotong keluar oleh bot saat order, apakah bot perlu endpoint apa pun ke ICS, atau sepenuhnya urusan kas owner? Konfirmasi tidak ada aksi ICS yang diperlukan.
 16. Konfirmasi deposit lewat API ICS (deposit downline atas nama uplink): payload, signature, id unik pembayaran?
 17. Deposit atas nama uplink: field yang menandai akun penerima?
-18. Bagaimana ICS menangani order yang harganya di atas harga produk (markup)? Ditolak, diterima, atau ada validasi?
+18. Bagaimana ICS menangani order yang nominalnya di atas harga produk (mis. 6.000 untuk produk 5.000)? Ditolak, diterima, atau ada validasi?
 
 ### Identitas
 19. API menuliskan nomor WA ke profil ICS (dashboard menampilkan "WhatsApp terhubung")?

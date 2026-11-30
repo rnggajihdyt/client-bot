@@ -101,47 +101,56 @@ Aturan penyebutan nama supplier: kata **"ICS" boleh muncul ke uplink** (mereka s
 
 Ada empat hal yang harus dipisah tegas.
 
-| Hal | Pemilik | Diisi dari | Dipakai untuk |
-|---|---|---|---|
-| **Saldo ICS** | akun ICS uplink | deposit (lewat API ICS) | modal setiap order di rantai mana pun |
-| **Profit uplink** | uplink | markup order downline di bawahnya, **dicatat sebagai data di bot** | tarik ke rekening / pindah ke saldo ICS |
-| **Saldo bot** | downline | deposit (lewat ICS atas nama uplink) + TUKAR komisi | order; **tidak bisa** tarik rekening |
-| **Komisi** | downline | markup order downline di bawahnya | **hanya** TUKAR → saldo bot |
+| Hal | Pemilik | Backing nyata | Diisi dari | Dipakai untuk |
+|---|---|---|---|---|
+| **Saldo ICS** | akun ICS uplink | uang nyata di ICS | deposit (lewat API ICS) | modal setiap order di rantai mana pun |
+| **Profit uplink** | uplink | dipotong keluar ke kas owner saat order | markup order downline di bawahnya | tarik ke rekening (diproses owner) |
+| **Saldo bot** | downline | tetap di saldo ICS U (alokasi) | deposit (lewat ICS atas nama uplink) + TUKAR komisi | order; **tidak bisa** tarik rekening |
+| **Komisi** | downline | tetap di saldo ICS U (alokasi) | markup order downline di bawahnya | **hanya** TUKAR → saldo bot |
 
-### 3.1 Aturan kunci
+### 3.1 Prinsip inti: potong modal + profit, markup komisi tetap di saldo U
 
-- **Uplink tidak punya kolom saldo/komisi.** Uplink hanya punya **data profit** (markup) yang dicatat bot. Tidak ada kantong uang bot untuk uplink.
-- **Saldo yang dipotong setiap order adalah saldo ICS uplink.** Ini berlaku untuk order uplink sendiri maupun order downline di rantai mana pun.
-- **Saldo bot hanya milik downline.** Downline tidak bisa menarik ke rekening atau memindah ke saldo ICS.
-- **Komisi bukan uang nyata.** Hanya bisa jadi saldo lewat perintah `TUKAR` (tanpa PIN).
+Harga final = `modal + markup`. Saat order, **yang benar-benar dipotong keluar** dari saldo ICS U hanya **modal** (hangus ke provider) dan **profit uplink** (dipisah ke kas owner). **Markup komisi downline tidak dipotong** — uangnya tetap di saldo ICS U, hanya ditandai lewat sub-ledger bot sebagai milik downline penerima.
+
+Akibatnya setiap rupiah saldo/komisi downline **terbacking 100% oleh uang nyata** di saldo U. Tidak ada uang kosong.
+
+Aturan kunci:
+
+- **Uplink tidak punya kolom saldo/komisi.** Profit = data markup, dipotong keluar saat order, dibayar owner.
+- **Saldo ICS U dipotong sebesar modal + profit** setiap order di rantai mana pun.
+- **Saldo bot + komisi downline = label alokasi** di atas saldo U. `TUKAR` hanya mengganti label, tidak memindahkan uang.
+- **Invarian wajib:** total sub-ledger bot ≤ saldo ICS U.
 
 ### 3.2 Contoh rantai 3 level
 
-Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.000, markup tiap level 1.000.
+Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.000, markup tiap level 1.000. Saldo ICS U awal 10.000 (deposit D3).
 
 | Langkah | Angka |
 |---|---|
 | Harga yang dilihat & dibayar D3 | **8.000** (5.000 + 1.000 + 1.000 + 1.000) |
-| Bot memanggil API transaksi ICS memakai token **U** | potong **8.000** dari saldo ICS U |
-| Saat transaksi **sukses**: profit & komisi dicatat | U +1.000 (data profit), D1 +1.000 (komisi), D2 +1.000 (komisi) |
-| D3 (pembeli) | komisi 0, saldo bot −8.000 |
+| Bot memanggil API transaksi ICS memakai token **U** | potong **6.000** = modal 5.000 + profit U 1.000 |
+| Markup komisi 2.000 | **tetap di saldo U** (alokasi D1 1.000 + D2 1.000) |
+| Sisa saldo ICS U | **4.000** = D3 2.000 + D1 1.000 + D2 1.000 ✅ |
+| Saat transaksi **final SUKSES**: profit & komisi dicatat | U profit 1.000 (ke kas owner), D1 +1.000, D2 +1.000 |
+| D3 (pembeli) | komisi 0, saldo bot → 2.000 |
 | Mutasi yang dilihat D3 | `Beli <KODE> <tujuan> 8.000` — harga final, tanpa rincian modal/markup |
-| Jika gagal | profit/komisi tidak dicatat; saldo bot D3 dipulihkan |
+| Jika gagal final | tidak ada yang dipotong; hold D3 dilepas |
 
-**Implikasi keras untuk ICS:** saat bot memanggil transaksi, ICS **wajib memotong sebesar jumlah tagihan total (8.000)**, bukan harga dasar produk (5.000). Kalau ICS memotong 5.000, selisih 3.000 tetap tertinggal di saldo ICS sementara bot juga mencatat profit 3.000 → **uang dobel**. Ini pertanyaan kritis §7 no.7.
+**Implikasi untuk ICS:** bot perlu bisa menentukan **nominal potong = 6.000** (modal + profit), sementara harga produk 5.000 dan markup komisi 2.000 tetap berada di saldo U sebagai alokasi. Ini pertanyaan kritis §7 no.7 dan 7b — termasuk konfirmasi bahwa ICS **tidak** memotong/menganggap pendapatan markup komisi itu.
 
 ### 3.3 Hold dan antrean (sisi bot, tidak menyentuh ICS)
 
 - Setiap order uplink masuk **antrean FIFO persisten** per uplink (bertahan setelah restart).
-- Saat **masuk antrean**, bot hanya **meng-hold** saldo bot pembeli (bukan memotong) dan mencatat rencana profit/komisi. **Saldo ICS belum disentuh.**
-- Saat giliran diproses dan **POST ke ICS sukses**, hold direalisasikan: saldo bot pembeli dipotong, profit & komisi dicatat, saldo ICS terpotong oleh ICS.
-- Jika gagal: hold dilepas, tidak ada profit/komisi yang pernah dicatat.
-- Hold kedaluwarsa **15 menit** (antrean macet) → dilepas + order ditandai gagal.
+- Saat **masuk antrean** (`queued`), bot hanya **meng-hold** saldo bot pembeli; **saldo ICS belum disentuh**.
+- Saat diproses dan **POST ke ICS 200 (pending)**: status jadi `in_flight`, hold **tetap**, profit/komisi **belum** dicatat.
+- Saat **status final SUKSES** (webhook/poll): hold diselesaikan, saldo bot pembeli dipotong, profit & komisi dicatat, saldo ICS terpotong.
+- Jika **final GAGAL**: hold dilepas, tidak ada profit/komisi yang pernah dicatat.
+- Hold kedaluwarsa **15 menit** hanya untuk status `queued`; order `in_flight` **tidak pernah** auto-release.
 - Saldo tersedia downline = `saldo − hold aktif`.
 - Posisi antrean **tidak** ditampilkan ke pengguna; disamarkan sebagai "sedang diproses".
 - Kuota/limit ICS **dideteksi dari pesan penolakan ICS**; saat kena limit, order berikutnya ditahan, bukan dibalas error.
 
-Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoint transaksi dan pesan limit yang stabil (§7 no.11).
+Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoint transaksi, status/webhook, dan pesan limit yang stabil (§7 no.7–11).
 
 ---
 
@@ -151,8 +160,7 @@ Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoin
 - Transaksi atas namanya sendiri dengan harga ICS apa adanya.
 - `SAL` menampilkan **saldo ICS + profit tersedia**.
 - Melihat dan mendaftarkan downline (`DAFTAR`), mengatur markup (`MP`), menonaktifkan (`NA`/`AKTIF`), menghapus (`HAPUS`), daftar downline (`LDL`).
-- **Tarik profit ke rekening**: minimum + biaya diatur owner; proses manual admin pusat; satu rekening tersimpan, bisa ganti tujuan tiap ajuan.
-- **Pindah profit → saldo ICS**: tanpa minimum, tanpa biaya, lewat API transfer ICS.
+- **Tarik profit ke rekening**: minimum + biaya diatur owner; pembayaran diproses owner; satu rekening tersimpan, bisa ganti tujuan tiap ajuan.
 - Nomor paralel (`TNO`/`HNO`), butuh PIN.
 
 ### 4.2 Downline
@@ -160,7 +168,7 @@ Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoin
 - `SAL` menampilkan saldo + komisi. `LAP` tetap tersedia (tanpa rincian markup).
 - `TUKAR` komisi → saldo (tanpa PIN).
 - Boleh mendaftarkan downline sendiri (rantai tanpa batas).
-- **Tidak** bisa tarik rekening atau pindah ke saldo ICS.
+- **Tidak** bisa tarik rekening. Kubu keuangannya (saldo + komisi) tetap tersimpan di saldo ICS U sebagai alokasi.
 - Tidak pernah melihat kata "ICS" atau rincian markup.
 
 ### 4.3 Owner pusat
@@ -209,7 +217,8 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 ### API transaksi web
 5. Path, method, dan body lengkap endpoint transaksi yang dipakai checkout web ICS.
 6. Apakah ada field penanda "transaksi via bot" + identitas uplink? Nama field, tipe, wajib/tidak? Sudah ada atau perlu dibuat?
-7. **Apakah endpoint transaksi menerima jumlah tagihan (amount/price) dari pemanggil?** Ini wajib untuk memotong total harga final, bukan harga dasar (§3.2). Bila ada: nama field, dan bolehkah lebih besar dari harga produk?
+7. **Apakah endpoint transaksi menerima nominal potong dari pemanggil?** Bot perlu memotong **modal + profit U** (mis. 6.000 untuk produk 5.000), sementara markup komisi 2.000 tetap di saldo U (§3.2). Bila ada: nama field, dan bolehkah berbeda dari harga produk?
+7b. **Ke mana markup komisi yang tidak dipotong itu?** Kami berasumsi tetap di saldo akun U sebagai alokasi yang bot kelola. Mohon konfirmasi ICS tidak memotongnya dan tidak menghitungnya sebagai pendapatan ICS.
 8. Apakah endpoint menerima `ref_id_custom`? Apakah idempoten terhadap ref yang sama?
 9. Endpoint status per ref: path + field (`status`, `sn`, `message`)?
 10. Webhook/callback status transaksi: tersedia? signature/HMAC? retry policy?
@@ -219,10 +228,10 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 
 ### Uang
 14. Endpoint saldo uplink: path + field?
-15. API transfer profit → saldo ICS: ada? path, body, idempoten?
+15. Pencairan profit: karena profit dipotong keluar oleh bot saat order, apakah ada aksi/endpoint ICS yang diperlukan, atau sepenuhnya urusan kas owner? Mohon konfirmasi.
 16. Konfirmasi deposit (deposit downline atas nama uplink): lewat API apa? payload, signature, id unik pembayaran?
 17. Deposit atas nama uplink: field yang menandai akun penerima?
-18. Bagaimana ICS menangani order dengan harga di atas harga produk (markup)? Ditolak, diterima, atau divalidasi?
+18. Bagaimana ICS menangani order dengan **nominal potong** di atas harga produk (mis. 6.000 untuk produk 5.000)? Ditolak, diterima, atau divalidasi?
 
 ### Identitas
 19. Apakah API dapat menuliskan nomor WA ke profil ICS (agar dashboard menampilkan "WhatsApp terhubung")?
@@ -246,10 +255,10 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 
 Tidak semua harus dijawab sekarang. Yang paling menahan kami:
 
-1. **No.7** (amount total) — tanpa ini mustahil dibangun tanpa risiko uang dobel.
+1. **No.7 & 7b** (nominal potong + nasib markup komisi) — tanpa ini akuntansi tidak seimbang.
 2. **No.11** (pesan limit) — menentukan antrean.
 3. **No.5, 6, 8, 9, 10** (endpoint transaksi, ref, status, webhook).
-4. **No.15, 16** (transfer profit, deposit).
+4. **No.16** (konfirmasi deposit) dan **No.15** (pencairan profit — konfirmasi tak butuh aksi ICS).
 5. **No.28** (white label) — bisa mengubah banyak asumsi kami.
 6. **No.23–27** (hubungan akun penyewa/uplink + scope admin `is_admin = true`) — menentukan cara bot pusat bertindak atas nama owner dan apakah satu akun ICS bisa merangkap penyewa + uplink.
 
