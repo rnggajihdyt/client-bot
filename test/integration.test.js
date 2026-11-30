@@ -309,6 +309,7 @@ test('nonaktif A: B tetap transaksi, A dapat komisi, A tak bisa TUKAR', async ()
   // B tetap bisa transaksi dengan harga penuh (modal 9500 + 1000 + 500 = 11000)
   const beli = await say('628444', 'BELI.PULSA10.081234567')
   assert.match(beli, /^#T\d+ PULSA10\.081234567 akan diproses @\d\d:\d\d\. Sisa Saldo 50\.000 - 11\.000 = 39\.000$/)
+  assert.equal(icsOrders.at(-1).body.dest_number, '081234567')
   const idTrx = beli.match(/^#(T\d+) /)[1]
   assert.equal(icsOrders.at(-1).body.ref_id_custom, idTrx)
 
@@ -841,6 +842,7 @@ test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK.T
   const r1 = await say('628222', 'xda13.08777777')
   assert.match(r1, /^#T\d+ XDA13\.08777777 akan diproses @\d\d:\d\d\. Sisa Saldo [\d.]+ - 21\.000 = 179\.000$/)
   assert.match(icsOrders[0]?.url ?? '', /\/api\/reseller\/trx$/)
+  assert.equal(icsOrders[0].body.dest_number, '08777777')
   const id1 = r1.match(/^#(T\d+) /)[1]
   finalize(db, id1, { status: 'sukses', sn: 'SN-PERTAMA' })
 

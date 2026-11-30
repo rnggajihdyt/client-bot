@@ -98,6 +98,11 @@ export function toJid(value) {
   return d ? `${d}@s.whatsapp.net` : ''
 }
 
+// Nomor tujuan yang dikirim ke API supplier ICS: selalu bentuk lokal "08...".
+export function toIcs(value) {
+  return normalizeNohp(value)
+}
+
 // Bentuk lain dari nomor yang sama, untuk mencocokkan baris lama yang tersimpan
 // dalam bentuk "62..." (sebelum migrasi ke bentuk 0).
 export function nohpVariants(value) {

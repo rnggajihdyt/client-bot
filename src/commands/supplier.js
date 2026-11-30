@@ -14,7 +14,7 @@ import {
 } from '../orders.js'
 import { extractApiKey, setupApiKey } from '../apikey.js'
 import { ensureFreshCatalog } from '../catalog.js'
-import { displayNohp, normalizeNohp, to62, toJid } from '../utils.js'
+import { displayNohp, normalizeNohp, toIcs, toJid } from '../utils.js'
 
 const ADMIN_ONLY = 'Khusus admin'
 const PIN_SALAH = 'PIN salah'
@@ -229,7 +229,7 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
   })
 
   try {
-    await ics.order(cfg.baseUrl, cfg.apiKey, { productCode: p.kode, dest: to62(item.tujuan), refId: idTrx })
+    await ics.order(cfg.baseUrl, cfg.apiKey, { productCode: p.kode, dest: toIcs(item.tujuan), refId: idTrx })
   } catch (err) {
     log?.error({ err: err?.message, idTrx }, 'order ICS gagal')
     const settled = finalize(db, idTrx, { status: 'gagal' }) // supplier never took it: refund now
