@@ -21,7 +21,7 @@ Kami menghargai batasan sistem Anda. Bila ada kebutuhan kami yang tidak cocok de
 
 ## 2. Ringkasan Rancangan
 
-Saat ini `bot-client` melayani **kubu penyewa**: satu toko = satu sesi WhatsApp (nomor bot + nomor admin), bertransaksi lewat API reseller ICS dengan **apikey per sesi**.
+Saat ini `bot-client` melayani **kubu penyewa**: satu toko = satu sesi WhatsApp (nomor bot + nomor admin), bertransaksi lewat API reseller ICS dengan **apikey per sesi** (setiap penyewa sudah memegang akun ICS-nya sendiri).
 
 Kami ingin menambah **kubu pengguna**:
 
@@ -36,8 +36,21 @@ Kedua kubu hidup berdampingan. Kubu penyewa tidak diubah.
 | **Owner pusat** | dari env | **Ya — akun ICS dengan `is_admin = true`** | konfigurasi bot |
 | **Uplink** (pengguna ICS) | nomor dari profil ICS + nomor paralel | **Ya** | DB global bot `ics_users` |
 | **Downline** | nomor yang didaftarkan uplink | **Tidak** | DB sesi pusat (tabel `agen`) |
-| Penyewa (tenant) | nomor bot + admin per sesi | — | registry sesi |
+| Penyewa (tenant) | nomor bot + admin per sesi | **Ya** | registry sesi (apikey ICS per sesi) |
 | Asing | tidak dikenal | — | — |
+
+**Penting — semua pihak yang bertransaksi punya akun ICS:**
+
+> Setiap pihak yang bisa bertransaksi — **owner, uplink, dan penyewa** — memegang akun ICS, karena mustahil bertransaksi ke ICS tanpa kredensial ICS. Yang membedakan hanya **cara autentikasi** ke sistem ICS.
+
+| Pihak | Cara autentikasi ke ICS | Punya penanda bot sendiri? |
+|---|---|---|
+| Owner pusat | akun ICS `is_admin = true` (jalur admin) | ya (owner bot) |
+| Uplink | **OAuth** dari dashboard ICS, token per akun | ya (kubu pengguna) |
+| Penyewa | **apikey per sesi** (sudah berjalan) | ya (kubu penyewa) |
+| Downline | **tanpa akun ICS** — bertransaksi "menumpang" saldo ICS uplink lewat kuasa uplink | tidak; dikelola bot |
+
+Downline adalah satu-satunya peran **tanpa** akun ICS. Itu disengaja: downline dilayani penuh oleh bot, dan saldo ICS yang dipakai tetap milik uplink.
 
 **Penting — hubungan owner bot dengan ICS:**
 
@@ -216,15 +229,16 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 20. Apakah API dapat memutus ikatan nomor (dipanggil saat nomor utama dihapus / akun nonaktif)?
 21. Katalog: endpoint yang sama `/reseller/products` atau versi publik? Harga per user atau global?
 22. Apakah ICS sudah punya struktur downline/reseller bertingkat, atau rantai sepenuhnya dipegang bot? (Menentukan siapa sumber kebenaran markup.)
+23. **Penyewa** bertransaksi dengan apikey per sesi, artinya tiap penyewa sudah punya akun ICS. Apakah apikey penyewa dan token OAuth pengguna (uplink) mengarah ke **entitas akun yang sama** di ICS, atau dua mekanisme kredensial berbeda untuk akun berbeda? Ini menentukan apakah satu akun ICS bisa tampil sebagai penyewa sekaligus uplink.
 
 ### Admin ICS (owner bot)
-23. **Owner bot adalah akun ICS dengan `is_admin = true`.** Apakah ada **scope/endpoint API khusus admin** yang tersedia (terpisah dari scope reseller biasa)? Bila ada, apa saja yang boleh dilakukan bot pusat dengan scope itu?
-24. Apakah pemakaian scope admin oleh bot pusat **dicatat di audit log ICS**? Perlu penanda tambahan agar bisa dibedakan dari aksi admin manusia?
-25. Bila bot pusat perlu meninjau/menyesuaikan akun uplink (mis. sengketa saldo), endpoint mana yang sebaiknya dipakai oleh akun `is_admin = true`?
-26. Apakah `is_admin = true` memberi akses ke **semua** akun, atau ada pembatasan (mis. hanya akun di bawahnya)?
+24. **Owner bot adalah akun ICS dengan `is_admin = true`.** Apakah ada **scope/endpoint API khusus admin** yang tersedia (terpisah dari scope reseller biasa)? Bila ada, apa saja yang boleh dilakukan bot pusat dengan scope itu?
+25. Apakah pemakaian scope admin oleh bot pusat **dicatat di audit log ICS**? Perlu penanda tambahan agar bisa dibedakan dari aksi admin manusia?
+26. Bila bot pusat perlu meninjau/menyesuaikan akun uplink (mis. sengketa saldo), endpoint mana yang sebaiknya dipakai oleh akun `is_admin = true`?
+27. Apakah `is_admin = true` memberi akses ke **semua** akun, atau ada pembatasan (mis. hanya akun di bawahnya)?
 
 ### White label
-27. Apa itu white label di ICS, komponennya apa, dan bagian mana yang dapat dipakai ulang untuk kebutuhan §3 dan §4?
+28. Apa itu white label di ICS, komponennya apa, dan bagian mana yang dapat dipakai ulang untuk kebutuhan §3 dan §4?
 
 ---
 
@@ -236,8 +250,8 @@ Tidak semua harus dijawab sekarang. Yang paling menahan kami:
 2. **No.11** (pesan limit) — menentukan antrean.
 3. **No.5, 6, 8, 9, 10** (endpoint transaksi, ref, status, webhook).
 4. **No.15, 16** (transfer profit, deposit).
-5. **No.27** (white label) — bisa mengubah banyak asumsi kami.
-6. **No.23–26** (scope admin `is_admin = true`) — menentukan cara bot pusat bertindak atas nama owner.
+5. **No.28** (white label) — bisa mengubah banyak asumsi kami.
+6. **No.23–27** (hubungan akun penyewa/uplink + scope admin `is_admin = true`) — menentukan cara bot pusat bertindak atas nama owner dan apakah satu akun ICS bisa merangkap penyewa + uplink.
 
 Sisanya bisa menyusul.
 
