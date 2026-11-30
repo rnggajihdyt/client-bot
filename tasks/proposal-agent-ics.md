@@ -4,6 +4,8 @@ Dokumen ini ditujukan **khusus untuk AI Agent / tim teknis ICS**. Tujuannya: men
 
 Status: draf untuk dibahas. Belum ada perubahan di sisi ICS.
 
+> Catatan penting: **owner bot ini juga developer di sistem ICS.** Beberapa asumsi di §3 sudah ia pastikan sendiri; sisanya tetap kami ajukan sebagai konfirmasi agar tidak ada perbedaan tafsir antara dua sistem.
+
 ---
 
 ## 1. Tentang Kami
@@ -152,6 +154,15 @@ Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.00
 
 Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoint transaksi, status/webhook, dan pesan limit yang stabil (§7 no.7–11).
 
+### 3.4 Ringkasan invarian akuntansi
+
+- Total alokasi bot (saldo downline + komisi downline + profit U yang belum dicairkan) **tidak pernah** melebihi saldo ICS U ditambah profit yang sudah dipotong keluar.
+- Setiap order: `modal + profit` keluar dari saldo U; markup komisi hanya berpindah label di sub-ledger.
+- `TUKAR` tidak memindahkan uang nyata.
+- Tidak ada hold yang di-auto-release saat order sudah `in_flight`.
+
+Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala white label), kami lebih suka memakainya daripada sub-ledger buatan bot — itu sebabnya §6 penting.
+
 ---
 
 ## 4. Fitur Pengguna (ringkas)
@@ -187,11 +198,12 @@ Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoin
 - Harga ICS untuk uplink.
 
 **Baru (sisi bot):**
-- OAuth client + callback.
+- OAuth client + callback (token dienkripsi at-rest).
 - DB global `ics_users` + `ics_user_nomor`.
 - Router sesi pusat.
-- Antrean FIFO + ledger hold.
-- Pencatatan profit uplink + komisi downline.
+- Antrean FIFO + ledger hold (`queued → in_flight → settled/released`).
+- Sub-ledger alokasi (saldo bot + komisi downline) di atas saldo ICS U.
+- Pencatatan profit uplink + komisi downline saat final sukses.
 - Katalog global (termasuk produk CND, diperlakukan sama).
 
 ---
@@ -200,7 +212,9 @@ Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoin
 
 Menurut developer kami, **ICS pernah membangun sistem yang hampir mirip dengan rencana ini, yaitu "white label"**.
 
-Kami tidak tahu detail implementasinya, dan tidak ingin berasumsi. Karena itu kami ingin bertanya: **seberapa jauh white label itu sudah menutup kebutuhan di §3 dan §4?** Bila white label sudah menyediakan konsep seperti akun turunan, penanda transaksi per akun, saldo tersisihkan, atau pemotongan harga final, kami mungkin bisa **memakai ulang** mekanisme itu alih-alih meminta API baru. Ini akan menghemat pekerjaan di kedua sisi.
+Kami tidak tahu detail implementasinya, dan tidak ingin berasumsi. Karena itu kami ingin bertanya: **seberapa jauh white label itu sudah menutup kebutuhan di §3 dan §4?** Bila white label sudah menyediakan konsep seperti akun turunan, penanda transaksi per akun, saldo tersisihkan, atau pemotongan nominal, kami mungkin bisa **memakai ulang** mekanisme itu alih-alih meminta API baru. Ini akan menghemat pekerjaan di kedua sisi.
+
+Relevansi khusus: model uang §3 membutuhkan **saldo uplink yang sebagian dialokasikan** untuk anggota rantai yang tak punya akun (downline). Bila white label sudah punya konsep "sub-akun" atau "saldo tersisihkan", itu bisa jadi jalan pintas alih-alih sub-ledger buatan bot.
 
 Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian mana yang publik/dapat dipakai integrasi.
 
