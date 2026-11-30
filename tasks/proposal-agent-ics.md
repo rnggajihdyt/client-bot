@@ -33,11 +33,21 @@ Kedua kubu hidup berdampingan. Kubu penyewa tidak diubah.
 
 | Peran | Nomor | Punya akun ICS? | Sumber data |
 |---|---|---|---|
-| Owner pusat | dari env | — | konfigurasi bot |
+| **Owner pusat** | dari env | **Ya — akun ICS dengan `is_admin = true`** | konfigurasi bot |
 | **Uplink** (pengguna ICS) | nomor dari profil ICS + nomor paralel | **Ya** | DB global bot `ics_users` |
 | **Downline** | nomor yang didaftarkan uplink | **Tidak** | DB sesi pusat (tabel `agen`) |
 | Penyewa (tenant) | nomor bot + admin per sesi | — | registry sesi |
 | Asing | tidak dikenal | — | — |
+
+**Penting — hubungan owner bot dengan ICS:**
+
+> **Owner bot = admin ICS (`is_admin = true`).**
+
+Artinya owner bot bukan pihak ketiga di luar sistem ICS: ia memegang **akun ICS ber-flag `is_admin = true`**, sehingga otoritasnya di bot pusat sejalan dengan otoritasnya di ICS. Konsekuensi yang kami ingin dikonfirmasi ke tim ICS:
+
+- Owner bot boleh memakai jalur admin ICS yang sudah ada (bila perlu) untuk operasi pusat — misalnya meninjau akun, menyesuaikan saldo, atau menangani sengketa transaksi.
+- Nomor owner bot tetap diperlakukan sebagai **owner pusat** oleh bot (semua command owner), bukan sebagai uplink biasa.
+- Karena `is_admin = true`, kami ingin tahu apakah ada **scope API khusus admin** yang sebaiknya dipakai bot pusat (lebih tinggi dari scope reseller biasa), dan apakah pemakaian scope itu perlu jejak audit tersendiri.
 
 Rantai:
 - Uplink mendaftarkan downline langsung di bawahnya.
@@ -207,8 +217,14 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 21. Katalog: endpoint yang sama `/reseller/products` atau versi publik? Harga per user atau global?
 22. Apakah ICS sudah punya struktur downline/reseller bertingkat, atau rantai sepenuhnya dipegang bot? (Menentukan siapa sumber kebenaran markup.)
 
+### Admin ICS (owner bot)
+23. **Owner bot adalah akun ICS dengan `is_admin = true`.** Apakah ada **scope/endpoint API khusus admin** yang tersedia (terpisah dari scope reseller biasa)? Bila ada, apa saja yang boleh dilakukan bot pusat dengan scope itu?
+24. Apakah pemakaian scope admin oleh bot pusat **dicatat di audit log ICS**? Perlu penanda tambahan agar bisa dibedakan dari aksi admin manusia?
+25. Bila bot pusat perlu meninjau/menyesuaikan akun uplink (mis. sengketa saldo), endpoint mana yang sebaiknya dipakai oleh akun `is_admin = true`?
+26. Apakah `is_admin = true` memberi akses ke **semua** akun, atau ada pembatasan (mis. hanya akun di bawahnya)?
+
 ### White label
-23. Apa itu white label di ICS, komponennya apa, dan bagian mana yang dapat dipakai ulang untuk kebutuhan §3 dan §4?
+27. Apa itu white label di ICS, komponennya apa, dan bagian mana yang dapat dipakai ulang untuk kebutuhan §3 dan §4?
 
 ---
 
@@ -220,7 +236,8 @@ Tidak semua harus dijawab sekarang. Yang paling menahan kami:
 2. **No.11** (pesan limit) — menentukan antrean.
 3. **No.5, 6, 8, 9, 10** (endpoint transaksi, ref, status, webhook).
 4. **No.15, 16** (transfer profit, deposit).
-5. **No.23** (white label) — bisa mengubah banyak asumsi kami.
+5. **No.27** (white label) — bisa mengubah banyak asumsi kami.
+6. **No.23–26** (scope admin `is_admin = true`) — menentukan cara bot pusat bertindak atas nama owner.
 
 Sisanya bisa menyusul.
 
