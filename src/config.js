@@ -22,9 +22,9 @@ export const config = {
   // Ignore group chats (@g.us) silently by default to reduce spam/ban risk.
   ignoreGroups: process.env.IGNORE_GROUPS !== 'false',
   // Product catalog cache TTL in seconds (on-demand refresh for CH/BELI)
-  productCacheTtlSec: Number(process.env.PRODUCT_CACHE_TTL_SEC ?? 30),
+  productCacheTtlSec: Number(process.env.PRODUCT_CACHE_TTL_SEC ?? 15),
   // Background cron interval in minutes to auto-sync ICS products (0 = off)
-  syncIntervalMin: Number(process.env.SYNC_INTERVAL_MIN ?? 5),
+  syncIntervalMin: Number(process.env.SYNC_INTERVAL_MIN ?? 1),
   // Katalog ICS global (satu file untuk semua sesi)
   katalogPath: process.env.KATALOG_PATH ?? '.data/katalog.sqlite',
   // Read-only web report (dashboard per session). Empty REPORT_TOKEN => localhost only.

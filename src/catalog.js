@@ -17,7 +17,7 @@ export function resolveCatalogTtlMs(explicit) {
   }
   const isTest = Boolean(process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test')
   if (isTest) return 0
-  return Math.max(0, Number(config.productCacheTtlSec ?? 30) * 1000)
+  return Math.max(0, Number(config.productCacheTtlSec ?? 15) * 1000)
 }
 
 export function resolveSyncIntervalMs(explicit) {
