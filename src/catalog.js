@@ -158,18 +158,7 @@ export async function ensureFreshCatalog(db, opts = {}) {
 // yaitu yang menyimpan markup). Best-effort: sesi rusak tidak menghentikan sync.
 function refreshAllMirrors(logger) {
   for (const id of allSessionIds()) {
-    const path = sessionPath(id)
-    if (!existsSync(path)) continue
-    try {
-      const db = openDb(path)
-      try {
-        db.refreshProdukMirror()
-      } finally {
-        db.close()
-      }
-    } catch (err) {
-      logger?.warn?.(`[mirror] ${id} gagal: ${err?.message}`, { sessionId: id, err: err?.message })
-    }
+    refreshMirror(id, logger)
   }
 }
 
@@ -184,12 +173,13 @@ function allSessionIds() {
 }
 
 // Cron: satu tarikan global, bukan N tarikan per sesi.
+// Log hanya ditulis setelah cermin selesai, dan cerminnya dipecah per sesi supaya
+// socket WhatsApp sempat memproses pesan di antaranya.
 export async function syncAllSessions(logger, sessionIds = []) {
   try {
     const t0 = Date.now()
     const stats = await syncCatalog(katalog())
-    await new Promise((r) => setImmediate(r))
-    refreshAllMirrors(logger)
+    await refreshAllMirrorsAsync(logger)
     logger?.info?.(
       `[cron-sync] katalog global: ${stats.total} produk (${stats.available} online, ${stats.removed} removed) dalam ${Date.now() - t0}ms`,
       { ...stats, sessions: sessionIds.length }
@@ -198,6 +188,28 @@ export async function syncAllSessions(logger, sessionIds = []) {
   } catch (err) {
     logger?.warn?.(`[cron-sync] katalog global gagal: ${err?.message}`, { err: err?.message })
     return [{ sessionId: 'global', error: err?.message }]
+  }
+}
+
+async function refreshAllMirrorsAsync(logger) {
+  for (const id of allSessionIds()) {
+    await new Promise((r) => setImmediate(r))
+    refreshMirror(id, logger)
+  }
+}
+
+function refreshMirror(id, logger) {
+  const path = sessionPath(id)
+  if (!existsSync(path)) return
+  try {
+    const db = openDb(path)
+    try {
+      db.refreshProdukMirror()
+    } finally {
+      db.close()
+    }
+  } catch (err) {
+    logger?.warn?.(`[mirror] ${id} gagal: ${err?.message}`, { sessionId: id, err: err?.message })
   }
 }
 

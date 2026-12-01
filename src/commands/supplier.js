@@ -298,7 +298,7 @@ export async function tryDirectOrder(ctx) {
   // Refresh catalog once when cache is stale, then re-check product codes.
   // Saat cache sudah segar (BELI lewat command `beli` barusan sync paksa),
   // panggilan ini tidak menambah request: single-flight + TTL tetap berlaku.
-  await ensureFreshCatalog(db, { logger: log, sessionId })
+  await ensureFreshCatalog(db, { logger: log, sessionId, wait: false })
   batch = parseOrderBatch(rawText, lookup)
   if (!batch || (!batch.anyExplicit && !batch.anyMatchedDb)) return false
 
