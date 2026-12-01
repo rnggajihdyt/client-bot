@@ -114,7 +114,7 @@ export async function syncCatalog(kb = katalog(), { now = () => Date.now(), apiK
 
 // TTL global. `ttlMs` eksplisit berlaku apa adanya; 0 = selalu tarik.
 export async function ensureFreshCatalog(db, opts = {}) {
-  const { ttlMs, logger, sessionId, now = () => Date.now(), syncMirrors = true } = opts
+  const { ttlMs, logger, sessionId, now = () => Date.now(), syncMirrors = true, wait = true } = opts
   let kb = katalog()
   const at = now()
   const effectiveTtl = ttlMs !== undefined ? Math.max(0, Number(ttlMs) || 0) : resolveCatalogTtlMs()
@@ -129,10 +129,15 @@ export async function ensureFreshCatalog(db, opts = {}) {
   const last = Math.max(kb.katalogSyncedAt(), lastSynced)
   if (last > 0 && at - last < effectiveTtl) return { synced: false, fresh: true }
 
+  // Sudah ada tarikan berjalan: jangan antre di jalur pesan (bisa puluhan detik).
+  // Pakai katalog lama sekarang; tarikan itu akan menyegarkan sebelum TTL habis.
+  if (!wait && inflight) return { synced: false, fresh: false, pending: true }
+
   try {
     const t0 = Date.now()
     const stats = await syncCatalog(kb, { now })
-    if (syncMirrors) refreshAllMirrors(logger)
+    // Cermin bisa lambat (buka semua sesi): tidak perlu menahan balasan user.
+    if (syncMirrors) setImmediate(() => refreshAllMirrors(logger))
     logger?.info?.(
       `[cache-sync] ${sessionId ?? 'katalog'}: ${stats.total} produk (${stats.available} online, ${stats.removed} removed) dalam ${Date.now() - t0}ms`,
       { sessionId, ...stats }
@@ -183,6 +188,7 @@ export async function syncAllSessions(logger, sessionIds = []) {
   try {
     const t0 = Date.now()
     const stats = await syncCatalog(katalog())
+    await new Promise((r) => setImmediate(r))
     refreshAllMirrors(logger)
     logger?.info?.(
       `[cron-sync] katalog global: ${stats.total} produk (${stats.available} online, ${stats.removed} removed) dalam ${Date.now() - t0}ms`,

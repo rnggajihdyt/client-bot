@@ -211,6 +211,8 @@ test('ttlMs 0 memaksa sync; CND tidak disimpan; markup sesi tetap; mirror sesi i
   tick()
   ready = [prod('P1', 1500)]
   await ensureFreshCatalog(db, { ttlMs: 0, now })
+  // mirror dijalankan lewat setImmediate supaya balasan user tidak tertahan
+  await new Promise((r) => setImmediate(r))
   assert.equal(db.listProduk().find((p) => p.kode === 'P1').harga_modal, 1500)
   db.close()
 })

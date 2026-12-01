@@ -69,7 +69,8 @@ register({
   name: 'ch',
   description: 'Cek harga produk/kategori: CH.KODE atau CH.PREFIX[.HAL]',
   async handler({ client, event, mitra, args, db, log, sessionId }) {
-    await ensureFreshCatalog(db, { logger: log, sessionId })
+    // Jangan tahan balasan CH: pakai katalog lama bila tarikan sedang jalan.
+    await ensureFreshCatalog(db, { logger: log, sessionId, wait: false })
 
     const rawQuery = args[0]
     if (!rawQuery) {
