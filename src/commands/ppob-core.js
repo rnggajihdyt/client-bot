@@ -46,10 +46,12 @@ const CH_PER_MSG = 100
 const LAP_PER_MSG = 100
 const LAP_MAX_ROWS = 500
 
-// Status produk di CH: tanpa penanda kalau tersedia; [K] kosong, [G] gangguan.
+// Status produk di CH: aturan user — stok 0 = [K], gangguan = [G].
+// Keduanya bisa terjadi bersamaan: stok 0 + gangguan = [K].
+// Available (stok > 0, tidak gangguan) = tanpa penanda.
 function produkFlag(p) {
-  if (p.aktif && p.status_supplier === 'available') return ''
-  if (p.status_supplier === 'empty') return '  [K]'
+  if (p.aktif && p.status_supplier === 'available' && Number(p.stok ?? 0) > 0) return ''
+  if (Number(p.stok ?? 0) === 0) return '  [K]'
   return '  [G]'
 }
 
