@@ -52,7 +52,7 @@ async function main() {
     console.log('Membuat tabel katalog (IF NOT EXISTS) ...')
     const res = await ics.catalogPublic(config.icsBaseUrl)
     const data = res?.data ?? {}
-    const all = [...(data.ready ?? []), ...(data.empty ?? [])]
+    const all = Array.isArray(data) ? data : [...(data.ready ?? []), ...(data.empty ?? [])]
     let saved = 0
     kb.tx(() => {
       const codes = new Set()
@@ -64,7 +64,8 @@ async function main() {
           kode,
           nama: p.nama_produk ?? '',
           hargaModal: Number(p.harga_final ?? 0),
-          kategori: String(p.tipe ?? p.type ?? '').toUpperCase(),
+          // Grup CH = `type` (xda, sm, ax, ...), bukan `tipe` (nama paket).
+          kategori: String(p.type ?? p.tipe ?? '').toUpperCase(),
           status: p.gangguan === 1 ? 'gangguan' : p.stok > 0 ? 'available' : 'empty',
           stok: Number(p.stok ?? 0),
         })

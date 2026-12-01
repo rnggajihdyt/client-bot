@@ -58,12 +58,13 @@ export function isCnd(p) {
 
 function normalizeRow(p) {
   const status = p?.gangguan === 1 ? 'gangguan' : p?.status === 'empty' ? 'empty' : 'available'
-  const tipe = String(p?.tipe ?? '')
   return {
     kode: String(p?.kode_produk ?? p?.code ?? ''),
     nama: p?.nama_produk ?? p?.name ?? '',
     hargaModal: Number(p?.harga_final ?? p?.price ?? 0),
-    kategori: (tipe || String(p?.type ?? p?.category ?? '')).trim().toUpperCase(),
+    // Grup CH memakai `type` (xda, sm, ax, ...) supaya downline bisa cari
+    // berdasarkan operator/jenis. `tipe` ICS hanya nama paket (AKRAB, dst).
+    kategori: String(p?.type ?? p?.tipe ?? '').trim().toUpperCase(),
     status,
     stok: Number(p?.stok ?? p?.stock ?? 0),
   }
