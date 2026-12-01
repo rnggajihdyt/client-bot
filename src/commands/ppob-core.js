@@ -550,14 +550,17 @@ register({
       await client.message.send(event.key.remoteJid, ADMIN_ONLY)
       return
     }
-    const rows = db.listProduk()
+    const rows = db.searchKatalog('')
     if (!rows.length) {
       await client.message.send(event.key.remoteJid, 'Belum ada produk')
       return
     }
+    const markups = new Map(db.listMarkup().map(([kode, m]) => [String(kode).toUpperCase(), m]))
     const lines = rows.map(
       (p) =>
-        `• ${p.kode} — ${p.nama} | modal ${formatRupiah(p.harga_modal)} | markup ${p.markup == null ? 'general' : formatRupiah(p.markup)} | ${p.status_supplier}`
+        `• ${p.kode} — ${p.nama} | modal ${formatRupiah(p.harga_modal)} | markup ${
+          markups.has(String(p.kode).toUpperCase()) ? formatRupiah(markups.get(String(p.kode).toUpperCase())) : 'general'
+        } | ${p.status_supplier}`
     )
     await client.message.send(event.key.remoteJid, `*Produk:*\n${lines.join('\n')}`)
   },
@@ -597,13 +600,28 @@ register({
       await client.message.send(event.key.remoteJid, 'Markup harus bilangan bulat >= 0')
       return
     }
-    if (!db.setProdukMarkup(a.toUpperCase(), markup)) {
+    const kode = String(a).toUpperCase()
+    // Katalog global adalah sumber kebenaran produk; markup per produk tetap
+    // milik sesi (`produk.markup`). Baris `produk` dibuat bila belum ada.
+    const k = db.getKatalog(kode)
+    if (!k) {
       await client.message.send(event.key.remoteJid, 'Produk tidak ditemukan')
       return
     }
+    if (!db.setProdukMarkup(kode, markup)) {
+      db.upsertProdukIcs({
+        code: k.kode,
+        name: k.nama,
+        price: k.harga_modal,
+        type: k.kategori,
+        status: k.status_supplier,
+        stock: k.stok,
+      })
+      db.setProdukMarkup(kode, markup)
+    }
     await client.message.send(
       event.key.remoteJid,
-      `Markup produk ${a.toUpperCase()} diubah menjadi ${formatRupiah(markup)}.`
+      `Markup produk ${kode} diubah menjadi ${formatRupiah(markup)}.`
     )
   },
 })

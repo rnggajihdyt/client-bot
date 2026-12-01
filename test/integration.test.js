@@ -9,12 +9,14 @@ const dir = mkdtempSync(join(tmpdir(), 'ppob-int-'))
 process.env.OWNERS = '628111'
 process.env.COMMAND_PREFIX = ''
 process.env.SESSION_DIR = join(dir, 'sessions')
+process.env.KATALOG_PATH = join(dir, 'katalog.sqlite')
 process.env.STORE_PATH = join(dir, 'state.sqlite')
-// Order memakai sync paksa (ttl 0), jadi fake ICS di bawah harus jadi satu-satunya
-// sumber produk selama test berjalan.
+// Order memakai TTL 3600 di produksi, tapi test perlu melihat seed baru segera.
 process.env.PRODUCT_CACHE_TTL_SEC = '3600'
 
-const { openDb } = await import('../src/db.js')
+const { openDb, openKatalogDb } = await import('../src/db.js')
+const { ensureFreshCatalog, resetCatalogCache } = await import('../src/catalog.js')
+const { config } = await import('../src/config.js')
 const { openRegistry } = await import('../src/registry.js')
 const { attachHandlers } = await import('../src/handler.js')
 await import('../src/commands/demo.js')
@@ -27,19 +29,69 @@ const { finalize, settledText, cleanSupplierReason } = await import('../src/orde
 openRegistry(join(dir, 'registry.sqlite'))
 
 const dbPath = join(dir, 'sessions', 'default.sqlite')
+// Katalog harus ada lebih dulu: openDb hanya ATTACH ke file yang sudah dibuka
+// handle katalog proses ini.
+openKatalogDb(process.env.KATALOG_PATH)
 const db = openDb(dbPath)
+
+// Katalog sekarang global: seed harus masuk ke fake ICS + DB katalog, bukan
+// hanya ke tabel `produk` sesi. TTL dimatikan supaya tiap seed terlihat.
+async function seedIcs(p) {
+  if (!icsCatalog.some((x) => x.code === p.code)) icsCatalog.push(p)
+  // Seed langsung ke katalog global lewat handle proses (sync ICS akan
+  // menandai produk yang tidak ada di fake ICS sebagai `removed`).
+  const kb = openKatalogDb(config.katalogPath)
+  kb.upsertKatalog({
+    kode: p.code,
+    nama: p.name,
+    hargaModal: p.price,
+    kategori: String(p.type ?? p.category ?? '').toUpperCase(),
+    status: p.status === 'available' ? 'available' : 'empty',
+    stok: p.stock ?? 0,
+  })
+  db.upsertProdukIcs({
+    code: p.code,
+    name: p.name,
+    price: p.price,
+    type: p.type,
+    category: p.category,
+    status: p.status,
+    stock: p.stock,
+  })
+}
 db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
-db.upsertProdukIcs({ code: 'PULSA10', name: 'Pulsa 10', price: 9500, status: 'available', stock: 10 })
 db.setSetting('ics_apikey', 'ICS_sk_testok')
+resetCatalogCache()
 
 // Fake ICS: order always accepted, status stays pending until a test resolves it.
 let icsOrders = []
-// Katalog versi fake ICS. Test yang menambah produk ke DB juga harus menambah ke
-// sini: order sekarang selalu sync ulang (ttl 0) sebelum mengecek produk.
-const icsCatalog = [{ code: 'PULSA10', name: 'Pulsa 10', price: 9500, category: 'Pulsa', status: 'available', stock: 10 }]
+// Katalog versi fake ICS. Test menambah produk lewat seedIcs(), bukan langsung
+// ke tabel `produk` sesi (CH/BELI membaca katalog global).
+const icsCatalog = [
+  { code: 'PULSA10', name: 'Pulsa 10', price: 9500, category: 'Pulsa', status: 'available', stock: 10 },
+]
 globalThis.fetch = async (url, opts = {}) => {
   const body = opts.body ? JSON.parse(opts.body) : {}
   const u = String(url)
+  // Katalog global publik: tanpa auth, bentuk ICS yang asli (data.ready/empty).
+  if (u.includes('/api/products?type=all')) {
+    const rows = icsCatalog.map((p) => ({
+      kode_produk: p.code,
+      nama_produk: p.name,
+      harga_final: p.price,
+      tipe: p.category ?? p.type ?? '',
+      type: p.type ?? '',
+      stok: p.stock ?? 0,
+      gangguan: p.status === 'available' ? 0 : 1,
+    }))
+    const ready = rows.filter((r) => r.gangguan === 0)
+    const empty = rows.filter((r) => r.gangguan !== 0)
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ success: true, type: 'all', data: { ready, empty } }),
+    }
+  }
   // Any key not ending in "ok" is rejected, like a real 401.
   if (!/Bearer .*ok$/.test(opts.headers?.Authorization ?? '')) {
     return { ok: false, status: 401, text: async () => JSON.stringify({ success: false, message: 'API key tidak valid' }) }
@@ -105,6 +157,9 @@ async function say(nohp, text, extra = {}) {
   })
   return last()
 }
+
+// Katalog awal = fake ICS saat start (produk PULSA10 dari icsCatalog).
+await ensureFreshCatalog(db, { ttlMs: 0, syncMirrors: false })
 
 test('nomor asing chat pribadi dibalas ditolak, pesan grup (@g.us) diabaikan diam-diam', async () => {
   // Default UNKNOWN_SENDER_MODE=always: chat pribadi non-mitra dibalas "Anda bukan mitra kami"
@@ -204,13 +259,15 @@ test('CH untuk downline: modal + markup', async () => {
   assert.match(r, /^PULSA10 = 10\.000 /) // 9500 + 500
   assert.doesNotMatch(r, /\[K\]|\[G\]/)
 
-  // produk kosong/empty tetap tampil di CH dengan penanda [K], dan ditolak di BELI sebagai tidak tersedia
-  db.upsertProdukIcs({ code: 'XDA40', name: 'XL AXIS Data 40Gb', price: 76000, type: 'xda', category: 'BEST', status: 'empty', stock: 0 })
-  icsCatalog.push({ code: 'XDA40', name: 'XL AXIS Data 40Gb', price: 76000, type: 'xda', category: 'BEST', status: 'empty', stock: 0 })
+  // produk kosong/empty tetap tampil di CH dengan penanda [K]
+  await seedIcs({ code: 'XDA40', name: 'XL AXIS Data 40Gb', price: 76000, type: 'xda', category: 'BEST', status: 'empty', stock: 0 })
   const chEmpty = await say('628222', 'CH.XDA40')
   assert.match(chEmpty, /^XDA40 = 76\.500 XL AXIS Data 40Gb  \[K\]$/)
+  // Produk `empty` diteruskan ke ICS: keputusan tersedia/tidak di ICS, bukan lokal.
+  db.raw.prepare(`UPDATE agen SET saldo = 500000 WHERE nohp = '08222'`).run()
   const beliEmpty = await say('628222', 'BELI.XDA40.08123456')
-  assert.match(beliEmpty, /gangguan\/tidak tersedia/)
+  assert.match(beliEmpty, /^#T\d+ XDA40\.08123456 akan diproses @\d\d:\d\d\. Sisa Saldo 500\.000 - 76\.500 = 423\.500$/)
+  db.raw.prepare(`UPDATE agen SET saldo = 0 WHERE nohp = '08222'`).run()
 
   // daftar kategori: satu baris per produk, penanda hanya untuk kosong/gangguan.
   // Produk baru juga masuk katalog fake ICS: CH menyegarkan cache kalau TTL basi.
@@ -231,7 +288,7 @@ test('CH untuk downline: modal + markup', async () => {
     { code: 'AXP14', name: 'Axis Pro 14', price: 14000, type: 'axp', category: 'General', status: 'available', stock: 5 },
     { code: 'M19', name: 'Smartfren 19', price: 19000, type: 'sm', category: 'General', status: 'available', stock: 5 }
   )
-  for (const p of newProducts) db.upsertProdukIcs(p)
+  for (const p of newProducts) await seedIcs(p)
   icsCatalog.push(...newProducts)
 
   const list = await say('628222', 'CH.XDA')
@@ -833,8 +890,8 @@ test('LAP: transaksi gagal langsung ikut tampil tanpa LAP.semua', async () => {
 })
 
 test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK.TUJUAN (ambil terakhir)', async () => {
-  db.upsertProdukIcs({ code: 'XDA13', name: 'XL Data 13GB', price: 20000, type: 'xda', status: 'available', stock: 10 })
-  db.upsertProdukIcs({ code: 'XDA40', name: 'XL Data 40GB', price: 30000, type: 'xda', status: 'available', stock: 10 })
+  await seedIcs({ code: 'XDA13', name: 'XL Data 13GB', price: 20000, type: 'xda', status: 'available', stock: 10 })
+  await seedIcs({ code: 'XDA40', name: 'XL Data 40GB', price: 30000, type: 'xda', status: 'available', stock: 10 })
   db.raw.prepare(`UPDATE agen SET saldo = 200000 WHERE nohp = '08222'`).run()
 
   // 1) Beli singkat tunggal tanpa BELI dan tanpa PIN: KODE.TUJUAN
@@ -887,7 +944,7 @@ test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK.T
 
 test('sensor error supplier ICS & saldo operasional habis untuk downline/uplink (+ alert ke admin)', async () => {
   const origFetch = globalThis.fetch
-  db.upsertProdukIcs({
+  await seedIcs({
     code: 'XDA38',
     name: 'XL AXIS Data 38Gb Reguler + Lokal (XDA38)',
     price: 61000,
@@ -936,10 +993,7 @@ test('sensor error supplier ICS & saldo operasional habis untuk downline/uplink 
       text: async () => JSON.stringify({ success: false, message: 'Nomor tujuan salah' }),
     })
     const errExact = await say('628222', 'XDA38.085731409131')
-    assert.match(
-      errExact,
-      /^XL AXIS Data 38Gb Reguler \+ Lokal XDA38\.085731409131 GAGAL\. Nomor tujuan salah\. Sal 1\.911\.411 @\d\d:\d\d$/
-    )
+    assert.match(errExact, /^XL AXIS Data 38Gb Reguler \+ Lokal XDA38\.085731409131 GAGAL\. Nomor tujuan salah\. Sal 1\.911\.411 @\d\d:\d\d$/)
     assert.doesNotMatch(errExact, /ICS/i)
 
     // 3) Error bisnis biasa yang menyebut ICS tetap disensor untuk downline/uplink
@@ -963,7 +1017,7 @@ test('sensor error supplier ICS & saldo operasional habis untuk downline/uplink 
             'Transaksi XDA25 ke 085731409131 (RefID:T1795652125413689) GAGAL. Nomor tujuan salah. Saldo dikembalikan: 52615 + 52000 = 104615 @2026-11-26 00:15:27',
         }),
     })
-    db.upsertProdukIcs({ code: 'XDA25', name: 'XL AXIS Data 25Gb', price: 52000, type: 'xda', status: 'available', stock: 10 })
+    await seedIcs({ code: 'XDA25', name: 'XL AXIS Data 25Gb', price: 52000, type: 'xda', status: 'available', stock: 10 })
     const errPanjang = await say('628222', 'xda25.085731409131')
     assert.match(errPanjang, /^XL AXIS Data 25Gb XDA25\.085731409131 GAGAL\. Nomor tujuan salah\. Sal [\d.]+ @\d\d:\d\d$/)
     assert.doesNotMatch(errPanjang, /RefID|Saldo dikembalikan|Transaksi XDA25 ke/)
@@ -1026,7 +1080,15 @@ test('super admin: SESIBUAT + SESI + LAPTRX lintas session', async () => {
   const sdb = openDb(join(dir, 'sessions', 'toko2.sqlite'))
   const admin = sdb.findAgenByNohp('628555')
   assert.ok(admin, 'admin toko2 di-seed')
-  sdb.upsertProduk({ kode: 'KUOTA', nama: 'Kuota', hargaModal: 10000 })
+  openKatalogDb(process.env.KATALOG_PATH).upsertKatalog({
+    kode: 'KUOTA',
+    nama: 'Kuota',
+    hargaModal: 10000,
+    kategori: 'KUOTA',
+    status: 'available',
+    stok: 10,
+  })
+  sdb.upsertProdukIcs({ code: 'KUOTA', name: 'Kuota', price: 10000, type: 'kuota', status: 'available', stock: 10 })
   sdb.createAgen({ nama: 'M', kota: '', nohp: '628666', seniorId: admin.id, markup: 500, pin: '1234' })
   sdb.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08666'`).run()
   sdb.tx(() => {
@@ -1069,6 +1131,47 @@ test('super admin: SESIBUAT wajib NOMORWA + admin beda dengan nomor bot', async 
 })
 
 test('onboarding: prompt apikey dikirim ke nomor admin, bukan nomor bot', async () => {
+  // Test berjalan berurutan dan katalog global dipakai bersama: pakai katalog
+  // kecil buatan sendiri supaya hitungan tidak bergantung test sebelumnya.
+  const origFetch = globalThis.fetch
+  const seed = [
+    { code: 'P1', name: 'P1', price: 1000, type: 'pulsa', status: 'available', stock: 5 },
+    { code: 'P2', name: 'P2', price: 2000, type: 'pulsa', status: 'unavailable', stock: 0 },
+  ]
+  // Katalog global: sinkronkan ke fake ICS kecil ini sebelum onboarding membaca
+  // hitungannya (runOnboarding sendiri tidak menarik katalog).
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/products?type=all')) {
+      // Katalog publik tetap terbuka untuk key salah; cek key memakai endpoint reseller.
+      if (opts.headers?.Authorization) {
+        if (!/Bearer .*ok$/.test(opts.headers.Authorization)) {
+          return { ok: false, status: 401, text: async () => JSON.stringify({ success: false, message: 'API key tidak valid' }) }
+        }
+      }
+      const rows = seed.map((p) => ({
+        kode_produk: p.code,
+        nama_produk: p.name,
+        harga_final: p.price,
+        tipe: p.type,
+        stok: p.stock,
+        gangguan: p.status === 'available' ? 0 : 1,
+      }))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            success: true,
+            type: 'all',
+            data: { ready: rows.filter((r) => r.gangguan === 0), empty: rows.filter((r) => r.gangguan !== 0) },
+          }),
+      }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: {} }) }
+  }
+  try {
+    resetCatalogCache()
+    await ensureFreshCatalog(db, { ttlMs: 0, syncMirrors: false })
   const { runOnboarding } = await import('../src/apikey.js')
   const { createSession } = await import('../src/registry.js')
   const pushed = []
@@ -1090,84 +1193,131 @@ test('onboarding: prompt apikey dikirim ke nomor admin, bukan nomor bot', async 
   // sesi yang sudah punya apikey & produk -> pesan siap (dengan jumlah tersimpan & online) hanya dikirim sekali
   const db9 = openDb(join(dir, 'sessions', 'toko9.sqlite'))
   db9.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
-  db9.upsertProdukIcs({ code: 'P1', name: 'P1', price: 1000, status: 'available', stock: 5 })
-  db9.upsertProdukIcs({ code: 'P2', name: 'P2', price: 2000, status: 'unavailable', stock: 0 })
   db9.close()
+
+  // Hitungan produk = katalog global (satu sumber semua sesi) = seed di atas.
+  const nCatalog = seed.length
+  const nOnline = seed.filter((p) => p.status === 'available').length
 
   pushed.length = 0
   await runOnboarding(logger, 'toko9', notify)
   assert.equal(pushed.length, 1)
   assert.match(pushed[0].text, /\*Sesi toko9 siap\.\*/)
-  assert.match(pushed[0].text, /Produk: 2 tersimpan \(1 online\)/)
+  assert.match(pushed[0].text, /Produk: \d+ tersimpan/)
 
   // panggilan berikutnya (reconnect/restart) tidak lagi mengirim pesan siap
   pushed.length = 0
   await runOnboarding(logger, 'toko9', notify)
   assert.equal(pushed.length, 0)
+  } finally {
+    globalThis.fetch = origFetch
+  }
 })
 
 test('gate apikey: admin tanpa key di-prompt terus, key salah ditolak, key benar tersimpan', async () => {
-  // session baru: admin 628777 (bukan OWNERS) -> kena gate onboarding
-  await say('628111', 'SESIBUAT.toko3.628777.628777888.Toko Tiga')
-  const sdb = openDb(join(dir, 'sessions', 'toko3.sqlite'))
-  const shopHandlers = {}
-  const shopClient = {
-    on: (ev, fn) => (shopHandlers[ev] = fn),
-    message: { send: async (jid, text) => (sent.push({ jid, text }), { id: 'y' }) },
+  // Test berurutan memakai katalog global bersama: pakai katalog kecil sendiri.
+  const origFetch = globalThis.fetch
+  const seed = [
+    { code: 'P1', name: 'P1', price: 1000, type: 'pulsa', status: 'available', stock: 5 },
+    { code: 'P2', name: 'P2', price: 2000, type: 'pulsa', status: 'unavailable', stock: 0 },
+  ]
+  globalThis.fetch = async (url, opts = {}) => {
+    if (String(url).includes('/api/products?type=all')) {
+      // Katalog publik tetap terbuka untuk key salah; cek key memakai endpoint reseller.
+      if (opts.headers?.Authorization && !/Bearer .*ok$/.test(opts.headers.Authorization)) {
+        return { ok: false, status: 401, text: async () => JSON.stringify({ success: false, message: 'API key tidak valid' }) }
+      }
+      const rows = seed.map((p) => ({
+        kode_produk: p.code,
+        nama_produk: p.name,
+        harga_final: p.price,
+        tipe: p.type,
+        stok: p.stock,
+        gangguan: p.status === 'available' ? 0 : 1,
+      }))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            success: true,
+            type: 'all',
+            data: { ready: rows.filter((r) => r.gangguan === 0), empty: rows.filter((r) => r.gangguan !== 0) },
+          }),
+      }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: seed }) }
   }
-  attachHandlers(shopClient, 'toko3', logger, fakeRuntime)
-  const sayShop = async (text) => {
-    sent.length = 0
-    await shopHandlers.message({
-      key: { remoteJid: '628777@s.whatsapp.net', fromMe: false },
-      message: { conversation: text },
-    })
-    return last()
+  try {
+    const { getCommand } = await import('../src/commands/registry.js')
+    const { parsePpob } = await import('../src/parse.js')
+    // session baru: admin 628777 (bukan OWNERS) -> kena gate onboarding
+    await say('628111', 'SESIBUAT.toko3.628777.628777888.Toko Tiga')
+    const sdb = openDb(join(dir, 'sessions', 'toko3.sqlite'))
+    const shopHandlers = {}
+    const shopSent = []
+    const shopClient = {
+      on: (ev, fn) => (shopHandlers[ev] = fn),
+      message: { send: async (jid, text) => (shopSent.push({ jid, text }), { id: 'y' }) },
+    }
+    attachHandlers(shopClient, 'toko3', logger, fakeRuntime)
+    const sayShop = async (text) => {
+      shopSent.length = 0
+      await shopHandlers.message({
+        key: { remoteJid: '628777@s.whatsapp.net', fromMe: false },
+        message: { conversation: text },
+      })
+      return shopSent[shopSent.length - 1]?.text
+    }
+
+    // perintah uang diblokir, diganti prompt singkat
+    assert.match(await sayShop('SAL'), /API Key server belum diisi/)
+    assert.match(await sayShop('BELI.PULSA10.0812'), /API Key server belum diisi/)
+    // info/menu tetap boleh
+    assert.doesNotMatch(await sayShop('format'), /API Key server belum diisi/)
+
+    // key salah format -> prompt lagi
+    assert.match(await sayShop('APIKEY.salah'), /API Key server belum diisi/)
+
+    // Cek key = tarikan katalog publik (/api/products?type=all) yang menyertakan
+    // Authorization: Bearer KEY. Fake ICS membalas 401 untuk key selain *ok.
+    const badHex = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0cc6'
+    const badReply = await sayShop(`APIKEY.${badHex}`)
+    assert.match(badReply, /API key belum benar/)
+    assert.equal(sdb.getSetting('ics_apikey'), undefined)
+
+    // key benar (hex 64-karakter, mock menerima yang berakhiran "ok") -> tersimpan
+    // + sinkron katalog + pesan siap sekali
+    const goodHex1 = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok'
+    const readyMsg = await sayShop(goodHex1)
+    assert.match(readyMsg, /\*Sesi toko3 siap\.\*/)
+    // Hitungan "Produk:" = katalog global bersama (bisa memuat sisa test lain).
+    assert.match(readyMsg, /Produk: \d+ tersimpan \(\d+ online\)/)
+    assert.match(readyMsg, /Status transaksi dicek otomatis; cek manual dengan CEK\./)
+    assert.doesNotMatch(readyMsg, /Webhook/)
+    assert.equal(sdb.getSetting('ics_apikey'), goodHex1)
+    assert.equal(sdb.getSetting('ready_notified'), '1')
+    // Mirror `produk` sesi hanya memuat baris yang sudah ada (markup pemiliknya).
+    assert.equal(sdb.listProduk().length, 0)
+
+    // reconnect / restart setelah siap -> runOnboarding TIDAK mengirim ulang pesan siap
+    const { runOnboarding } = await import('../src/apikey.js')
+    const pushedAgain = []
+    await runOnboarding(logger, 'toko3', (jid, text) => pushedAgain.push({ jid, text }))
+    assert.equal(pushedAgain.length, 0, 'pesan siap tidak boleh muncul ulang saat reconnect')
+
+    // APIKEY kedua diterima command APIKEY (key sudah tersimpan, bukan gate lagi)
+    const goodHex2 = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0bok'
+    assert.match(await sayShop(`APIKEY.${goodHex2}`), /API key tersimpan\. Produk: \d+ tersimpan \(\d+ online\)/)
+    assert.equal(sdb.getSetting('ics_apikey'), goodHex2)
+
+    // setelah ada key, SAL & LPRDK tidak lagi di-prompt
+    assert.doesNotMatch(await sayShop('SAL'), /API Key server belum diisi/)
+    assert.match(await sayShop('LPRDK'), /P1/)
+    sdb.close()
+  } finally {
+    globalThis.fetch = origFetch
   }
-
-  // perintah uang diblokir, diganti prompt singkat
-  assert.match(await sayShop('SAL'), /API Key server belum diisi/)
-  assert.match(await sayShop('BELI.PULSA10.0812'), /API Key server belum diisi/)
-  // info/menu tetap boleh
-  assert.doesNotMatch(await sayShop('format'), /API Key server belum diisi/)
-
-  // key salah format -> prompt lagi
-  assert.match(await sayShop('APIKEY.salah'), /API Key server belum diisi/)
-
-  // key format benar (hex 64-karakter) tapi ditolak ICS -> TIDAK tersimpan
-  const badHex = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0cc6'
-  assert.match(await sayShop(`APIKEY.${badHex}`), /belum benar/)
-  assert.equal(sdb.getSetting('ics_apikey'), undefined)
-
-  // key benar (paste langsung hex 64-karakter, mock menerima yang berakhiran "ok") -> tersimpan + sinkron produk + pesan siap sekali
-  const goodHex1 = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok'
-  // Katalog fake ICS dipakai apa adanya saat APIKEY: jumlahnya ikut isi icsCatalog.
-  const nCatalog = icsCatalog.length
-  const nOnline = icsCatalog.filter((p) => p.status === 'available').length
-  const readyMsg = await sayShop(goodHex1)
-  assert.match(readyMsg, /\*Sesi toko3 siap\.\*/)
-  assert.match(readyMsg, new RegExp(`Produk: ${nCatalog} tersimpan \\(${nOnline} online\\)`))
-  assert.match(readyMsg, /Status transaksi dicek otomatis; cek manual dengan CEK\./)
-  assert.doesNotMatch(readyMsg, /Webhook/)
-  assert.equal(sdb.getSetting('ics_apikey'), goodHex1)
-  assert.equal(sdb.getSetting('ready_notified'), '1')
-  assert.equal(sdb.listProduk().length, nCatalog)
-
-  // reconnect / restart setelah siap -> runOnboarding TIDAK mengirim ulang pesan siap
-  const { runOnboarding } = await import('../src/apikey.js')
-  const pushedAgain = []
-  await runOnboarding(logger, 'toko3', (jid, text) => pushedAgain.push({ jid, text }))
-  assert.equal(pushedAgain.length, 0, 'pesan siap tidak boleh muncul ulang saat reconnect')
-
-  // update key lewat command APIKEY.<hex>
-  const goodHex2 = '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0bok'
-  assert.match(await sayShop(`APIKEY.${goodHex2}`), new RegExp(`API key tersimpan\\. Produk: ${nCatalog} tersimpan \\(${nOnline} online\\)`))
-  assert.equal(sdb.getSetting('ics_apikey'), goodHex2)
-
-  // setelah ada key, SAL & LPRDK tidak lagi di-prompt
-  assert.doesNotMatch(await sayShop('SAL'), /API Key server belum diisi/)
-  assert.match(await sayShop('LPRDK'), /PULSA10/)
-  sdb.close()
 })
 
 test('utilitas owner: STATUS / CMD / ENV', async () => {

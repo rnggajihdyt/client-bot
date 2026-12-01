@@ -153,8 +153,10 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
     }
   }
   const p = db.effectivePrice(freshMitra.id, String(item.kode).toUpperCase())
-  const kode = p?.kode ?? String(item.kode).toUpperCase()
-  const nama = p?.nama ?? ''
+  // Nama produk diambil dari katalog global walau markup sesi belum ada.
+  const katalogRow = db.getKatalog(String(item.kode).toUpperCase())
+  const kode = p?.kode ?? katalogRow?.kode ?? String(item.kode).toUpperCase()
+  const nama = p?.nama ?? katalogRow?.nama ?? ''
 
   if (item.pin && !verifyPin(item.pin, freshMitra.pin_hash)) {
     return {
@@ -168,19 +170,8 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
       line: formatOrderStatus({ kode, tujuan: item.tujuan, status: 'gagal', detail: 'Produk tidak ditemukan', saldo: freshMitra.saldo }),
     }
   }
-  if (!p.aktif || p.status_supplier !== 'available') {
-    return {
-      ok: false,
-      line: formatOrderStatus({
-        nama,
-        kode,
-        tujuan: item.tujuan,
-        status: 'gagal',
-        detail: 'Produk sedang gangguan/tidak tersedia',
-        saldo: freshMitra.saldo,
-      }),
-    }
-  }
+  // Ketersediaan/stok TIDAK dicek lokal: ICS yang memutuskan. Bila ICS menolak,
+  // order di-refund dan alasan dari ICS dipakai (lihat blok catch di bawah).
   // Same destination still in flight = a retry/double tap, not a new sale.
   // Blocking it here stops the second POST (and its saldo deduction) before it
   // ever reaches the supplier.
@@ -199,6 +190,14 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
         detail: `Tujuan masih diproses (${inFlight.id_trx})`,
         saldo: freshMitra.saldo,
       }),
+    }
+  }
+  // `empty` (stok 0) diteruskan ke ICS: sisa stok tidak ditebak lokal, jadi
+  // keputusan tersedia/tidak tetap di ICS.
+  if (p && p.status_supplier === 'gangguan') {
+    return {
+      ok: false,
+      line: formatOrderStatus({ nama, kode, tujuan: item.tujuan, status: 'gagal', detail: 'Produk gangguan/tidak tersedia', saldo: freshMitra.saldo }),
     }
   }
   if (freshMitra.saldo < p.hargaEfektif) {
@@ -326,8 +325,7 @@ register({
       )
       return
     }
-    // Order wajib memakai stok terbaru: abaikan TTL cache (CH tetap hemat kuota).
-    await ensureFreshCatalog(db, { ttlMs: 0, logger: log, sessionId })
+    // Katalog sudah disegarkan di jalur BELI/parser di atas (TTL global).
     const lookup = (code) => db.effectivePrice(mitra.id, code)
     const textToParse = rawText || ['BELI', ...args].join('.')
     const batch = parseOrderBatch(textToParse, lookup)

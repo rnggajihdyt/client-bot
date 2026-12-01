@@ -10,7 +10,7 @@ async function call(baseUrl, apiKey, path, { method = 'GET', body } = {}) {
   const res = await fetch(join(baseUrl, path), {
     method,
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -34,6 +34,8 @@ async function call(baseUrl, apiKey, path, { method = 'GET', body } = {}) {
 // the API sample, so modal = price.
 export const ics = {
   products: (baseUrl, apiKey) => call(baseUrl, apiKey, '/api/reseller/products'),
+  // Katalog publik (global, tanpa auth): satu tarikan untuk semua sesi.
+  catalogPublic: (baseUrl, { apiKey } = {}) => call(baseUrl, apiKey ?? '', '/api/products?type=all'),
   order: (baseUrl, apiKey, { productCode, dest, refId }) =>
     call(baseUrl, apiKey, '/api/reseller/trx', {
       method: 'POST',

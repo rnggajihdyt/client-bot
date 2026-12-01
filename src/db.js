@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { hashPin } from './auth.js'
 import { nohpVariants, normalizeNohp } from './utils.js'
+import { config } from './config.js'
 
 // Produk CND (paket ribuan/token) tidak masuk database: bot fokus akrab dulu.
 // Satu definisi, dipakai saat sync dan saat membersihkan baris lama.
@@ -99,6 +100,24 @@ CREATE INDEX IF NOT EXISTS idx_deposit_agen ON deposit(agen_id);
 CREATE INDEX IF NOT EXISTS idx_deposit_status ON deposit(status);
 `
 
+// Katalog ICS bersifat global: satu tarikan dipakai semua sesi. Harga per mitra
+// dihitung saat dibaca (modal global + markup milik sesi masing-masing).
+const KATALOG_SCHEMA = `
+CREATE TABLE IF NOT EXISTS katalog (
+  kode TEXT PRIMARY KEY,
+  nama TEXT NOT NULL DEFAULT '',
+  harga_modal INTEGER NOT NULL DEFAULT 0,
+  kategori TEXT NOT NULL DEFAULT '',
+  status_supplier TEXT NOT NULL DEFAULT 'available',
+  stok INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS katalog_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`
+
 // Additive migrations: SQLite has no "ADD COLUMN IF NOT EXISTS".
 const MIGRATIONS = {
   transaksi: {
@@ -164,8 +183,28 @@ export function openDb(path) {
   const raw = new DatabaseSync(path)
   raw.exec(SCHEMA)
   migrate(raw)
+  // Katalog global: satu file, dibuka sekali oleh proses ini. `openDb` tidak
+  // pernah menutup/meng-ATTACH ulang handle itu (ATTACH ke file yang sudah
+  // dipegang handle lain gagal diam-diam di Windows dan membuat `katalog` hilang).
+  const kb = katalogHandle(config.katalogPath)
+  if (kb && !raw.prepare(`PRAGMA database_list`).all().some((d) => d.name === 'katalog_db')) {
+    try {
+      raw.exec(`ATTACH DATABASE '${config.katalogPath.replace(/'/g, "''")}' AS katalog_db`)
+    } catch {
+      // path tidak valid: katalog kosong, sync akan mencoba lagi
+    }
+  }
 
   const db = { raw, path, close: () => raw.close() }
+
+  db.isOpen = () => {
+    try {
+      raw.prepare('SELECT 1').get()
+      return true
+    } catch {
+      return false
+    }
+  }
 
   db.tx = (fn) => {
     raw.exec('BEGIN IMMEDIATE')
@@ -177,6 +216,38 @@ export function openDb(path) {
       raw.exec('ROLLBACK')
       throw e
     }
+  }
+
+  // ---- katalog global (dibaca dari DB bersama) ----
+  db.listKatalog = () =>
+    withKatalog(() => raw.prepare(`SELECT * FROM katalog_db.katalog ORDER BY kategori, kode`).all())
+  db.getKatalog = (kode) =>
+    withKatalog(() => raw.prepare(`SELECT * FROM katalog_db.katalog WHERE UPPER(kode) = UPPER(?)`).get(kode))
+  db.countKatalog = () => {
+    try {
+      return withKatalog(() => raw.prepare(`SELECT COUNT(*) n FROM katalog_db.katalog`).get().n)
+    } catch {
+      return 0
+    }
+  }
+  db.countKatalogAvailable = () => {
+    try {
+      return withKatalog(() =>
+        raw.prepare(`SELECT COUNT(*) n FROM katalog_db.katalog WHERE status_supplier = 'available'`).get().n
+      )
+    } catch {
+      return 0
+    }
+  }
+  db.searchKatalog = (q) => {
+    const query = String(q ?? '').trim().toUpperCase()
+    if (!query) return db.listKatalog()
+    const like = `%${query}%`
+    return withKatalog(() =>
+      raw
+        .prepare(`SELECT * FROM katalog_db.katalog WHERE UPPER(kode) LIKE ? OR kategori LIKE ? ORDER BY kategori, kode`)
+        .all(like, like)
+    )
   }
 
   // ---- kode generator: 'ADM' (root/admin sesi, 3 digit) | 'RS' (mitra, 4 digit) ----
@@ -292,31 +363,54 @@ export function openDb(path) {
     }
   }
 
-  // Effective price = modal + admin markup (per-product override, else general)
-  // + sum of markup along the non-root path. Includes inactive/empty products
-  // so CH can show their price + status and BELI can report "gangguan/kosong"
-  // instead of "tidak ditemukan".
-  db.effectivePrice = (agenId, kodeProduk) => {
-    const p = raw.prepare(`SELECT * FROM produk WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
-    if (!p) return undefined
-    return priceWithNodes(p, db.chain(agenId))
+  // Dipakai juga oleh LPRDK (baris katalog mentah + markup sesi).
+  db.priceWithNodes = (p, nodes) => priceWithNodes(p, nodes)
+
+  // Katalog global hidup di file terpisah yang bisa tertutup (openDb lain).
+  // Dibuka ulang di sini supaya baca harga tidak pernah kena "no such table".
+  function withKatalog(fn) {
+    try {
+      return fn()
+    } catch (err) {
+      if (!/no such table|not open/i.test(String(err?.message))) throw err
+      try {
+        raw.exec(`ATTACH DATABASE '${config.katalogPath.replace(/'/g, "''")}' AS katalog_db`)
+      } catch {
+        // biarkan error asli naik
+      }
+      return fn()
+    }
   }
 
-  // Search products: exact category match (from ICS `type`) takes priority so
+  // Effective price = modal + admin markup (per-product override, else general)
+  // + sum of markup along the non-root path. Sumber produk = katalog global
+  // (`katalog`), markup per produk tetap milik sesi ini (`produk.markup`).
+  db.effectivePrice = (agenId, kodeProduk) =>
+    withKatalog(() => {
+      const p = raw.prepare(`SELECT * FROM katalog WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
+      if (!p) return undefined
+      const mk = raw.prepare(`SELECT markup FROM produk WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
+      return priceWithNodes(
+        { ...p, id: null, markup: mk?.markup ?? null, aktif: p.status_supplier === 'available' ? 1 : 0 },
+        db.chain(agenId)
+      )
+    })
+
+  // Search products: exact category match (from ICS `tipe`) takes priority so
   // e.g. CH.AX.1 returns only `AX` (not `AXP`), then falls back to prefix match
   // on `kode` or `kategori` (e.g. CH.CNDPLN.1, CH.AXLK.1).
-  db.searchEffectivePrices = (agenId, query) => {
+  db.searchEffectivePrices = (agenId, query) => withKatalog(() => {
     const q = String(query ?? '').trim().toUpperCase()
     if (!q) return []
     let rows = raw
-      .prepare(`SELECT * FROM produk WHERE UPPER(kategori) = ? ORDER BY harga_modal ASC, kode ASC`)
+      .prepare(`SELECT * FROM katalog WHERE UPPER(kategori) = ? ORDER BY harga_modal ASC, kode ASC`)
       .all(q)
     if (!rows.length) {
       const escaped = q.replace(/[\\%_]/g, '\\$&')
       const prefix = `${escaped}%`
       rows = raw
         .prepare(
-          `SELECT * FROM produk
+          `SELECT * FROM katalog
            WHERE UPPER(kode) LIKE ? ESCAPE '\\' OR UPPER(kategori) LIKE ? ESCAPE '\\'
            ORDER BY harga_modal ASC, kode ASC`
         )
@@ -324,14 +418,27 @@ export function openDb(path) {
     }
     if (!rows.length) return []
     const nodes = db.chain(agenId)
-    return rows.map((p) => priceWithNodes(p, nodes))
-  }
+    const markups = new Map(
+      raw
+        .prepare(`SELECT kode, markup FROM produk WHERE markup IS NOT NULL`)
+        .all()
+        .map((r) => [String(r.kode).toUpperCase(), r.markup])
+    )
+    return rows.map((p) =>
+      priceWithNodes(
+        { ...p, id: null, markup: markups.get(String(p.kode).toUpperCase()) ?? null, aktif: p.status_supplier === 'available' ? 1 : 0 },
+        nodes
+      )
+    )
+  })
 
   db.listKategori = () =>
-    raw
-      .prepare(`SELECT DISTINCT kategori FROM produk WHERE kategori != '' ORDER BY kategori`)
-      .all()
-      .map((r) => r.kategori)
+    withKatalog(() =>
+      raw
+        .prepare(`SELECT DISTINCT kategori FROM katalog WHERE kategori != '' ORDER BY kategori`)
+        .all()
+        .map((r) => r.kategori)
+    )
 
   // ---- produk ----
   // Semua baris (termasuk `removed`) ikut: kalau baris hilang dari tabel, produk
@@ -363,9 +470,15 @@ export function openDb(path) {
     raw.prepare(`UPDATE produk SET markup = ? WHERE kode = ?`).run(markup, kode).changes
 
   db.listProduk = () => raw.prepare(`SELECT * FROM produk ORDER BY kategori, kode`).all()
+  db.listMarkup = () =>
+    raw
+      .prepare(`SELECT kode, markup FROM produk WHERE markup IS NOT NULL`)
+      .all()
+      .map((r) => [r.kode, r.markup])
 
   // Upsert from a supplier sync: price/status/stock follow ICS, kategori follows
-  // ICS `type` (uppercase, fallback to `category`), markup stays untouched.
+  // ICS `tipe` (uppercase, fallback to `type`), markup stays untouched.
+  // `aktif` dipertahankan sebagai cermin status untuk kompatibilitas lama.
   db.upsertProdukIcs = ({ code, name, price, type, category, status, stock }) => {
     const kat = String(type || category || '')
       .trim()
@@ -384,6 +497,33 @@ export function openDb(path) {
            updated_at = excluded.updated_at`
       )
       .run(code, name, price, kat, status === 'available' ? 1 : 0, stock ?? 0, status ?? 'available', new Date().toISOString())
+  }
+
+  // Sinkron cermin katalog global ke tabel `produk` sesi ini. Hanya baris yang
+  // sudah ada (pemilik markup) yang disentuh: produk tanpa markup tidak perlu
+  // salinan di tiap sesi, harganya dibaca langsung dari katalog global.
+  db.refreshProdukMirror = () => {
+    const rows = raw.prepare(`SELECT DISTINCT kode FROM produk`).all()
+    const get = raw.prepare(`SELECT * FROM katalog WHERE kode = ?`)
+    const upd = raw.prepare(
+      `UPDATE produk SET nama = ?, harga_modal = ?, kategori = ?, aktif = ?, stok = ?, status_supplier = ?, updated_at = ? WHERE kode = ?`
+    )
+    let n = 0
+    for (const r of rows) {
+      const p = get.get(r.kode)
+      if (!p) continue
+      n += upd.run(
+        p.nama,
+        p.harga_modal,
+        p.kategori,
+        p.status_supplier === 'available' ? 1 : 0,
+        p.stok,
+        p.status_supplier,
+        p.updated_at,
+        r.kode
+      ).changes
+    }
+    return n
   }
 
   // Mark products that vanished from ICS as inactive/removed without deleting
@@ -618,16 +758,22 @@ export function openDb(path) {
   }
 
   // ---- supplier transaction lifecycle ----
+  // Nama produk diambil dari katalog global: `transaksi.produk_id` bisa NULL
+  // untuk produk yang hanya ada di katalog (tanpa baris `produk` sesi).
   db.getTransaksi = (idTrx) =>
-    raw
-      .prepare(
-        `SELECT t.*, a.nohp AS agen_nohp, a.kode AS agen_kode, a.senior_id AS agen_senior_id, p.nama AS produk_nama
-         FROM transaksi t
-         LEFT JOIN agen a ON a.id = t.agen_id
-         LEFT JOIN produk p ON p.id = t.produk_id
-         WHERE t.id_trx = ?`
-      )
-      .get(idTrx)
+    withKatalog(() =>
+      raw
+        .prepare(
+          `SELECT t.*, a.nohp AS agen_nohp, a.kode AS agen_kode, a.senior_id AS agen_senior_id,
+                  COALESCE(p.nama, k.nama) AS produk_nama
+           FROM transaksi t
+           LEFT JOIN agen a ON a.id = t.agen_id
+           LEFT JOIN produk p ON p.id = t.produk_id
+           LEFT JOIN katalog_db.katalog k ON UPPER(k.kode) = UPPER(t.produk_kode)
+           WHERE t.id_trx = ?`
+        )
+        .get(idTrx)
+    )
 
   // Latest transaction matching a destination number (with 08 <-> 628 fallback).
   // `agenIds` null = whole session (for admin); array = scoped to those agents.
@@ -681,6 +827,106 @@ export function openDb(path) {
     raw
       .prepare(`SELECT * FROM transaksi WHERE agen_id = ? AND status = 'proses' ORDER BY id DESC LIMIT ?`)
       .all(agenId, limit)
+
+  return db
+}
+
+// ---- katalog global (dipakai semua sesi) ----
+// Satu handle per proses. `openDb` hanya ATTACH ke file yang sudah ada; handle
+// ini tidak pernah ditutup oleh sesi lain (SQLite di Windows gagal membuka file
+// yang sedang dipegang handle lain).
+let katalogDb = null
+
+export function katalogHandle(path) {
+  if (katalogDb?.isOpen?.()) return katalogDb
+  return null
+}
+
+// Handle katalog hidup satu per proses. Dipanggil berulang (mis. tiap
+// setupApiKey) TIDAK membuka handle baru: menutup handle lama membuat sesi lain
+// yang sudah ATTACH ke file yang sama kehilangan tabel `katalog` (Windows).
+export function openKatalogDb(path) {
+  if (katalogDb?.isOpen?.()) return katalogDb
+  mkdirSync(dirname(path), { recursive: true })
+  const raw = new DatabaseSync(path)
+  raw.exec(KATALOG_SCHEMA)
+  const db = { raw, path, close: () => raw.close() }
+  katalogDb = db
+
+  db.isOpen = () => {
+    try {
+      raw.prepare('SELECT 1').get()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  db.tx = (fn) => {
+    raw.exec('BEGIN IMMEDIATE')
+    try {
+      const r = fn()
+      raw.exec('COMMIT')
+      return r
+    } catch (e) {
+      raw.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  db.upsertKatalog = ({ kode, nama, hargaModal, kategori, status, stok }) =>
+    raw
+      .prepare(
+        `INSERT INTO katalog (kode, nama, harga_modal, kategori, status_supplier, stok, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(kode) DO UPDATE SET
+           nama = excluded.nama,
+           harga_modal = excluded.harga_modal,
+           kategori = excluded.kategori,
+           status_supplier = excluded.status_supplier,
+           stok = excluded.stok,
+           updated_at = excluded.updated_at`
+      )
+      .run(kode, nama, hargaModal, kategori, status, stok, new Date().toISOString())
+
+  // Produk yang hilang dari ICS ditandai 'removed' agar riwayat & markup sesi
+  // tetap bisa dicocokkan, tetapi tidak tampil sebagai produk aktif.
+  db.markKatalogRemoved = (activeCodes) => {
+    const now = new Date().toISOString()
+    const upd = raw.prepare(
+      `UPDATE katalog SET status_supplier = 'removed', stok = 0, updated_at = ? WHERE kode = ? AND status_supplier <> 'removed'`
+    )
+    let n = 0
+    for (const r of raw.prepare(`SELECT kode FROM katalog`).all()) {
+      if (!activeCodes.has(r.kode)) n += upd.run(now, r.kode).changes
+    }
+    return n
+  }
+
+  db.pruneKatalogCnd = () => {
+    const del = raw.prepare(`DELETE FROM katalog WHERE kode = ?`)
+    let n = 0
+    for (const r of raw.prepare(`SELECT kode FROM katalog`).all()) {
+      if (isCndCode(r.kode)) n += del.run(r.kode).changes
+    }
+    return n
+  }
+
+  db.listKatalog = () => raw.prepare(`SELECT * FROM katalog ORDER BY kategori, kode`).all()
+  db.getKatalog = (kode) => raw.prepare(`SELECT * FROM katalog WHERE kode = ?`).get(kode)
+  db.countKatalog = () => raw.prepare(`SELECT COUNT(*) n FROM katalog`).get().n
+  db.searchKatalog = (q) => {
+    const like = `%${String(q ?? '').toUpperCase()}%`
+    return raw
+      .prepare(`SELECT * FROM katalog WHERE kode LIKE ? OR kategori LIKE ? ORDER BY kategori, kode`)
+      .all(like, like)
+  }
+
+  db.katalogSyncedAt = () => Number(raw.prepare(`SELECT value FROM katalog_meta WHERE key = 'synced_at'`).get()?.value || 0)
+  db.setKatalogSyncedAt = (at) =>
+    raw
+      .prepare(`INSERT INTO katalog_meta (key, value) VALUES ('synced_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run(String(at))
 
   return db
 }

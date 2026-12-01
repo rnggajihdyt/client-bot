@@ -157,27 +157,31 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     if (selectedId) parsed = { cmd: selectedId.toLowerCase(), args: [] }
     else if (prefix && text.trim().startsWith(prefix)) parsed = parseCommand(text, prefix)
     else parsed = parsePpob(text)
+    // Super admin (OWNERS) yang belum punya API key tetap boleh mengisi lewat chat
+    // (sesi tanpa agen owner tidak punya jalan lain). Dihitung sebelum `parsed`:
+    // tanpa itu APIKEY.KEY jatuh ke menu super.
+    const superApiKey = isSuper && extractApiKey(text) && !db.getSetting('ics_apikey')
     if (!parsed) return
 
     // Super admin (OWNERS): session management + cross-session reports, whether
     // or not it also happens to be a root admin in this session. Owner-only
     // utilities must not depend on an agen row in *this* session's DB.
     const ownerUtility = isSuper && SUPER_ONLY_COMMANDS.has(parsed.cmd) && getCommand(parsed.cmd)
-    if (!ownerUtility && isSuper && SUPER_COMMANDS.has(parsed.cmd)) {
+    if (!ownerUtility && !superApiKey && isSuper && SUPER_COMMANDS.has(parsed.cmd)) {
       await handleSuper(event, parsed)
       return
     }
-    if (!ownerUtility && !mitra) {
+    if (!ownerUtility && !superApiKey && !mitra) {
       await handleSuper(event, { cmd: '', args: [] }) // prints the super menu
       return
     }
 
     // Onboarding gate: a session admin without a supplier key can do nothing
-    // that moves money. No timeout — every message re-prompts, and only a key
+    // that moves money. No timeout - every message re-prompts, and only a key
     // ICS actually accepts gets stored.
-    if (isAdmin && !isSuper && !db.getSetting('ics_apikey')) {
+    if (isAdmin) {
       const candidate = extractApiKey(text)
-      if (candidate) {
+      if (candidate && (isSuper || !db.getSetting('ics_apikey'))) {
         try {
           const r = await setupApiKey(db, candidate)
           db.setSetting('ready_notified', '1')
@@ -200,7 +204,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         }
         return
       }
-      if (!ALLOWED_WITHOUT_APIKEY.has(parsed.cmd)) {
+      if (!db.getSetting('ics_apikey') && !ALLOWED_WITHOUT_APIKEY.has(parsed.cmd)) {
         await safeSend(client, event.key.remoteJid, apiKeyPrompt(), undefined, log)
         return
       }

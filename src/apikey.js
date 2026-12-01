@@ -1,14 +1,19 @@
-import { openDb } from './db.js'
-import { sessionPath } from './config.js'
+import { openDb, openKatalogDb } from './db.js'
+import { sessionPath, config } from './config.js'
 import { getSession } from './registry.js'
 import { toJid, normalizeNohp } from './utils.js'
 import { syncCatalog } from './catalog.js'
+import { ics } from './ics.js'
 
 // A session without a valid supplier key cannot sell anything, so the key is
 // checked against ICS *before* it is stored. A typo fails here, loudly, instead
 // of surfacing at the first BELI with a customer's money on the line.
+// Katalog global publik: cukup cek key, lalu sinkron sekali (tanpa key).
 export async function setupApiKey(db, key) {
-  return syncCatalog(db, { apiKey: key, saveKey: true })
+  await ics.catalogPublic(config.icsBaseUrl, { apiKey: key })
+  db.setSetting('ics_apikey', key)
+  // Handle katalog bisa sudah ditutup `openDb` sesi lain; buka ulang sebelum tulis.
+  return syncCatalog(openKatalogDb(config.katalogPath))
 }
 
 // Candidate key in a free-text reply, with or without the APIKEY. prefix.
@@ -57,9 +62,9 @@ export async function runOnboarding(logger, sessionId, notify) {
     key = db.getSetting('ics_apikey')
     alreadyReady = db.getSetting('ready_notified') === '1'
     if (key && !alreadyReady) {
-      const produk = db.listProduk()
-      total = produk.length
-      available = produk.filter((p) => p.aktif && p.status_supplier === 'available').length
+      // Hitungan katalog global (satu sumber untuk semua sesi).
+      total = db.countKatalog()
+      available = db.countKatalogAvailable()
     }
   } finally {
     db.close()

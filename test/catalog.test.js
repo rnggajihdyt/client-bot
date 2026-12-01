@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,12 +6,21 @@ import test, { after } from 'node:test'
 
 const dir = mkdtempSync(join(tmpdir(), 'catalog-test-'))
 process.env.SESSION_DIR = join(dir, 'sessions')
+process.env.KATALOG_PATH = join(dir, 'katalog.sqlite')
 
-const { openDb } = await import('../src/db.js')
+const { openDb, openKatalogDb } = await import('../src/db.js')
 const { ensureFreshCatalog, resetCatalogCache, syncAllSessions, syncCatalog } = await import('../src/catalog.js')
 
+// File katalog dibuat lebih dulu: openDb() meng-ATTACH path ini.
+openKatalogDb(process.env.KATALOG_PATH)
+
+// TTL diambil dari env kalau ada; test butuh TTL eksplisit 0 supaya tidak
+// bergantung pada .env mesin yang menjalankan.
+process.env.PRODUCT_CACHE_TTL_SEC = '0'
+
 let fetchCalls = 0
-let mockProducts = []
+let ready = []
+let empty = []
 let failNext = false
 let fetchDelayMs = 0
 
@@ -25,193 +34,184 @@ globalThis.fetch = async () => {
   return {
     ok: true,
     status: 200,
-    text: async () => JSON.stringify({ success: true, data: mockProducts }),
+    text: async () => JSON.stringify({ success: true, data: { ready, empty } }),
   }
 }
 
-test('TTL cache: hit dalam 60 dtk tidak fetch ulang, miss setelah TTL menarik status terbaru', async () => {
+const prod = (kode, harga, { stok = 5, gangguan = 0, tipe = 'XDA' } = {}) => ({
+  kode_produk: kode,
+  nama_produk: kode,
+  harga_final: harga,
+  tipe,
+  type: tipe.toLowerCase(),
+  stok,
+  gangguan,
+})
+
+// Jam logis yang selalu maju: kolom `updated_at` beresolusi milidetik, jadi
+// dua sync berurutan harus diberi jarak walau test berjalan < 1 ms.
+let clock = Date.now()
+const now = () => clock
+const tick = (ms = 1_000) => (clock += ms)
+
+test('TTL global: hit dalam 60 dtk tidak fetch ulang, miss setelah TTL menarik status terbaru', async () => {
   const db = openDb(join(dir, 'sessions', 'shop1.sqlite'))
-  db.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
   db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
 
-  resetCatalogCache(db.path)
+  resetCatalogCache()
   fetchCalls = 0
-  failNext = false
-  mockProducts = [{ code: 'XDA40', name: 'XL 40GB', price: 76000, type: 'xda', status: 'available', stock: 5 }]
+  ready = [prod('XDA40', 76000)]
+  empty = []
 
-  let clock = 1_000_000
-  const r1 = await ensureFreshCatalog(db, { ttlMs: 60_000, now: () => clock })
+  tick(100_000)
+  const r1 = await ensureFreshCatalog(db, { ttlMs: 60_000, now, syncMirrors: false })
   assert.equal(r1.synced, true)
   assert.equal(fetchCalls, 1)
   assert.equal(db.effectivePrice(1, 'XDA40').status_supplier, 'available')
 
-  // Dalam 30 detik: cache hit, tidak panggil ICS
-  clock += 30_000
-  mockProducts = [{ code: 'XDA40', name: 'XL 40GB', price: 77000, type: 'xda', status: 'empty', stock: 0 }]
-  const r2 = await ensureFreshCatalog(db, { ttlMs: 60_000, now: () => clock })
+  tick(30_000)
+  ready = []
+  empty = [prod('XDA40', 77000, { stok: 0, gangguan: 1 })]
+  const r2 = await ensureFreshCatalog(db, { ttlMs: 60_000, now, syncMirrors: false })
   assert.equal(r2.synced, false)
   assert.equal(r2.fresh, true)
   assert.equal(fetchCalls, 1)
   assert.equal(db.effectivePrice(1, 'XDA40').status_supplier, 'available')
 
-  // Lewat 60 detik: cache basi, tunggu refresh (Opsi A) -> status berubah ke empty + harga baru
-  clock += 31_000
-  const r3 = await ensureFreshCatalog(db, { ttlMs: 60_000, now: () => clock })
+  tick(31_000)
+  const r3 = await ensureFreshCatalog(db, { ttlMs: 60_000, now, syncMirrors: false })
   assert.equal(r3.synced, true)
   assert.equal(fetchCalls, 2)
   const p = db.effectivePrice(1, 'XDA40')
-  assert.equal(p.status_supplier, 'empty')
-  assert.equal(p.aktif, 0)
+  assert.equal(p.status_supplier, 'gangguan')
   assert.equal(p.harga_modal, 77000)
-
   db.close()
 })
 
 test('single-flight: 5 panggilan paralel saat cache basi hanya memicu 1 request ICS', async () => {
   const db = openDb(join(dir, 'sessions', 'shop2.sqlite'))
-  db.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
-  resetCatalogCache(db.path)
+  resetCatalogCache()
+  clock += 120_000
   fetchCalls = 0
-  failNext = false
   fetchDelayMs = 40
-  mockProducts = [{ code: 'PULSA10', name: 'Pulsa 10', price: 9500, type: 'xda', status: 'available', stock: 10 }]
-
+  failNext = false
+  ready = [prod('PULSA10', 9500)]
+  empty = []
+  // `now` hanya menentukan kesegaran (kolom updated_at pakai jam nyata, jadi
+  // dua sync berturut-turut tidak boleh tampak "stale" karena selisih ms).
   const results = await Promise.all(
-    Array.from({ length: 5 }, () => ensureFreshCatalog(db, { ttlMs: 60_000 }))
+    Array.from({ length: 5 }, () => ensureFreshCatalog(db, { ttlMs: 60_000, now, syncMirrors: false }))
   )
   fetchDelayMs = 0
   assert.equal(fetchCalls, 1, 'harus single-flight 1 request saja')
-  assert.ok(results.every((r) => r.synced && r.total === 1))
+  assert.ok(results.every((r) => r.total === 1))
   db.close()
 })
 
-test('produk hilang dari ICS ditandai removed tanpa menghapus markup produk yang bertahan', async () => {
+test('produk hilang dari ICS ditandai removed tanpa menghapus markup sesi', async () => {
   const db = openDb(join(dir, 'sessions', 'shop3.sqlite'))
-  db.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
   db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
-  resetCatalogCache(db.path)
-  failNext = false
-  mockProducts = [
-    { code: 'P1', name: 'P1', price: 1000, type: 'xda', status: 'available', stock: 5 },
-    { code: 'P2', name: 'P2', price: 2000, type: 'xda', status: 'available', stock: 5 },
-  ]
-  await syncCatalog(db)
+  resetCatalogCache()
+  tick()
+  ready = [prod('P1', 1000), prod('P2', 2000)]
+  empty = []
+  await syncCatalog()
+  db.upsertProdukIcs({ code: 'P1', name: 'P1', price: 1000, type: 'XDA', status: 'available', stock: 5 })
   db.setProdukMarkup('P1', 350)
+  await ensureFreshCatalog(db, { ttlMs: 0, now, syncMirrors: true })
 
-  // P2 hilang dari respons ICS berikutnya
-  mockProducts = [{ code: 'P1', name: 'P1', price: 1100, type: 'xda', status: 'available', stock: 4 }]
-  const stats = await syncCatalog(db)
+  tick()
+  ready = [prod('P1', 1100, { stok: 4 })]
+  const stats = await syncCatalog()
   assert.equal(stats.removed, 1)
-  assert.equal(db.effectivePrice(1, 'P1').markup, 350, 'markup P1 tetap terjaga')
-  assert.equal(db.effectivePrice(1, 'P1').hargaEfektif, 1450)
-  const p2 = db.effectivePrice(1, 'P2')
-  assert.equal(p2.aktif, 0)
-  assert.equal(p2.status_supplier, 'removed')
+  const p1 = db.effectivePrice(1, 'P1')
+  assert.equal(p1.markup, 350, 'markup P1 tetap terjaga')
+  assert.equal(p1.hargaEfektif, 1450)
+  assert.equal(db.effectivePrice(1, 'P2').status_supplier, 'removed')
   db.close()
 })
 
-test('fallback ke cache DB saat ICS error sementara pada ensureFreshCatalog', async () => {
+test('fallback ke katalog lama saat ICS error sementara', async () => {
   const db = openDb(join(dir, 'sessions', 'shop4.sqlite'))
-  db.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
-  db.upsertProdukIcs({ code: 'OLD1', name: 'Old', price: 5000, type: 'xda', status: 'available', stock: 3 })
-  resetCatalogCache(db.path)
+  resetCatalogCache()
+  const kb = openKatalogDb(process.env.KATALOG_PATH)
+  kb.upsertKatalog({ kode: 'OLD1', nama: 'Old', hargaModal: 5000, kategori: 'XDA', status: 'available', stok: 3 })
   failNext = true
 
-  const r = await ensureFreshCatalog(db, { ttlMs: 60_000 })
+  const r = await ensureFreshCatalog(db, { ttlMs: 60_000, now, syncMirrors: false })
   failNext = false
   assert.equal(r.synced, false)
-  assert.equal(r.fresh, false)
   assert.ok(r.error)
-  assert.equal(db.listProduk().length, 1, 'data cache lama tetap ada')
+  assert.ok(db.effectivePrice(1, 'OLD1'), 'data katalog lama tetap ada')
   db.close()
 })
 
 test('gagal ICS menahan percobaan berikutnya selama masa tunggu', async () => {
   const db = openDb(join(dir, 'sessions', 'shop5.sqlite'))
-  db.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
-  resetCatalogCache(db.path)
-  let clock = 1_000_000
-  const now = () => clock
+  resetCatalogCache()
 
   failNext = true
-  const r1 = await ensureFreshCatalog(db, { ttlMs: 0, now })
+  const r1 = await ensureFreshCatalog(db, { ttlMs: 0, now, syncMirrors: false })
   assert.equal(r1.synced, false)
 
   failNext = false
-  mockProducts = [{ code: 'WAIT1', name: 'Tunggu', price: 1000, type: 'xda', status: 'available', stock: 1 }]
+  ready = [prod('WAIT1', 1000, { stok: 1 })]
   fetchCalls = 0
-  // masih dalam 5 dtk: tidak menembak ICS lagi
-  const r2 = await ensureFreshCatalog(db, { ttlMs: 0, now })
+  const r2 = await ensureFreshCatalog(db, { ttlMs: 0, now, syncMirrors: false })
   assert.equal(fetchCalls, 0)
   assert.equal(r2.synced, false)
 
-  clock += 6_000
-  const r3 = await ensureFreshCatalog(db, { ttlMs: 0, now })
+  tick(6_000)
+  const r3 = await ensureFreshCatalog(db, { ttlMs: 0, now, syncMirrors: false })
   assert.equal(fetchCalls, 1)
   assert.equal(r3.synced, true)
   db.close()
 })
 
-test('syncAllSessions (cron) melewati sesi tanpa apikey dan sync sesi ber-apikey', async () => {
-  const ownerDb = openDb(join(dir, 'sessions', 'owner.sqlite'))
-  ownerDb.close()
+test('cron menarik katalog sekali untuk semua sesi', async () => {
   const tokoDb = openDb(join(dir, 'sessions', 'toko_cron.sqlite'))
-  tokoDb.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
+  tokoDb.setSetting('ics_apikey', 'keyok')
   tokoDb.close()
 
+  resetCatalogCache()
   fetchCalls = 0
   failNext = false
-  mockProducts = [{ code: 'CRON1', name: 'Cron Produk', price: 3000, type: 'xda', status: 'available', stock: 2 }]
+  ready = [prod('CRON1', 3000, { stok: 2 })]
+  empty = []
 
   const logs = []
-  const mockLogger = {
-    info: (msg, meta) => logs.push({ level: 'info', msg, meta }),
-    warn: (msg, meta) => logs.push({ level: 'warn', msg, meta }),
-  }
-
-  const res = await syncAllSessions(mockLogger, ['owner', 'toko_cron', 'nonexistent'], { staggerMs: 0 })
+  const mockLogger = { info: (msg, meta) => logs.push({ msg, meta }), warn: (msg) => logs.push({ msg }) }
+  const res = await syncAllSessions(mockLogger, ['toko_cron', 'other'])
   assert.equal(fetchCalls, 1)
-  assert.equal(res.length, 1)
-  assert.equal(res[0].sessionId, 'toko_cron')
+  assert.equal(res[0].sessionId, 'global')
   assert.equal(res[0].total, 1)
-  assert.equal(logs.length, 1)
-  assert.match(logs[0].msg, /\[cron-sync\] toko_cron: 1 produk \(1 online, 0 removed\)/)
-  assert.equal(logs[0].meta.sessionId, 'toko_cron')
+  assert.match(logs.at(-1).msg, /\[cron-sync\] katalog global: 1 produk/)
 })
 
-test('ttlMs 0 memaksa sync (dipakai sebelum order), stok/markup/removed konsisten', async () => {
-  const db = openDb(join(dir, 'sessions', 'shop5.sqlite'))
-  db.setSetting('ics_apikey', '816c461e02197c4650f8c4cf393753ab8195309628b2b94619c60f271d8e0aok')
+test('ttlMs 0 memaksa sync; CND tidak disimpan; markup sesi tetap; mirror sesi ikut', async () => {
+  const db = openDb(join(dir, 'sessions', 'shop6.sqlite'))
   db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
-  db.upsertProdukIcs({ code: 'P1', name: 'P1', price: 1000, type: 'xda', status: 'available', stock: 5 })
-  db.upsertProdukIcs({ code: 'P2', name: 'P2', price: 2000, type: 'xda', status: 'available', stock: 5 })
+  db.upsertProdukIcs({ code: 'P1', name: 'P1', price: 1000, type: 'XDA', status: 'available', stock: 5 })
   db.setProdukMarkup('P1', 250)
-  resetCatalogCache(db.path)
-  failNext = false
-  mockProducts = [
-    { code: 'P1', name: 'P1', price: 1000, type: 'xda', status: 'empty', stock: 0 },
-    { code: 'P2', name: 'P2', price: 2000, type: 'xda', status: 'available', stock: 7 },
-    { code: 'CNDNEW', name: 'Token', price: 500, type: 'cnd', status: 'available', stock: 9 },
-  ]
+  resetCatalogCache()
+  tick()
+  ready = [prod('P1', 1000), prod('P2', 2000, { stok: 7 }), prod('CNDNEW', 500)]
+  empty = []
 
-  const r = await ensureFreshCatalog(db, { ttlMs: 0 })
+  const r = await ensureFreshCatalog(db, { ttlMs: 0, now })
   assert.equal(r.synced, true)
   assert.equal(r.total, 2, 'CND tidak disimpan')
-  assert.equal(r.restored, 1, 'markup per produk dipulihkan setelah upsert')
   const p1 = db.effectivePrice(1, 'P1')
-  assert.equal(p1.status_supplier, 'empty', 'status kosong langsung terlihat')
   assert.equal(p1.markup, 250)
   assert.equal(p1.hargaEfektif, 1250)
   assert.equal(db.effectivePrice(1, 'P2').stok, 7)
-  assert.equal(db.listProduk().some((p) => p.kode === 'CNDNEW'), false)
+  assert.equal(db.raw.prepare(`SELECT 1 FROM katalog_db.katalog WHERE kode = 'CNDNEW'`).get(), undefined)
 
-  // waktu sync disimpan di DB: proses restart tidak menganggap cache basi
-  assert.ok(Number(db.getSetting('catalog_synced_at')) > 0)
-  resetCatalogCache(db.path)
-  fetchCalls = 0
-  const r2 = await ensureFreshCatalog(db, { ttlMs: 60_000 })
-  assert.equal(r2.synced, false, 'masih dalam TTL menurut DB')
-  assert.equal(fetchCalls, 0)
+  // mirror: baris produk sesi (pemilik markup) ikut harga katalog terbaru
+  tick()
+  ready = [prod('P1', 1500)]
+  await ensureFreshCatalog(db, { ttlMs: 0, now })
+  assert.equal(db.listProduk().find((p) => p.kode === 'P1').harga_modal, 1500)
   db.close()
 })
 

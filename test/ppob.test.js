@@ -1,19 +1,31 @@
-﻿import { test, after } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openDb } from '../src/db.js'
-import { hashPin, verifyPin } from '../src/auth.js'
-import { formatRupiah, parseNumber } from '../src/money.js'
-import { parsePpob } from '../src/parse.js'
-import { parseRange } from '../src/report.js'
-
 const dir = mkdtempSync(join(tmpdir(), 'ppob-'))
+process.env.KATALOG_PATH = join(dir, 'katalog.sqlite')
+
+// `config.js` dievaluasi saat import, jadi env harus diset lebih dulu.
+const { openDb, openKatalogDb } = await import('../src/db.js')
+const { hashPin, verifyPin } = await import('../src/auth.js')
+const { formatRupiah, parseNumber } = await import('../src/money.js')
+const { parsePpob } = await import('../src/parse.js')
+const { parseRange } = await import('../src/report.js')
+
+// File katalog harus ada sebelum openDb() (ATTACH).
+openKatalogDb(process.env.KATALOG_PATH)
 const db = openDb(join(dir, 'test.sqlite'))
 
-// root (ADM001) — admin session
+// Produk sekarang hidup di katalog global; seed langsung ke file katalog.
+// `openDb` menutup handle katalog lama, jadi setiap seed membuka ulang filenya.
+function seedKatalog(kode, hargaModal) {
+  const kb = openKatalogDb(process.env.KATALOG_PATH)
+  kb.upsertKatalog({ kode, nama: kode, hargaModal, kategori: 'XDA', status: 'available', stok: 10 })
+}
+
+// root (ADM001) � admin session
 const root = db.createAgen({ nama: 'Admin', kota: '', nohp: '6281000000001', seniorId: null, markup: 0, pin: '1234' })
 // uplink (RS0001) directly under root
 const r1 = db.createAgen({ nama: 'Reseller', kota: 'Jakarta', nohp: '6281000000002', seniorId: root.id, markup: 1000, pin: '1111' })
@@ -43,7 +55,7 @@ test('markup beranak (recursive, root excluded)', () => {
 })
 
 test('effectivePrice: general markup fallback (+ markup reseller level 1 masuk profit admin)', () => {
-  db.upsertProduk({ kode: 'PULSA10', nama: 'Pulsa 10', hargaModal: 9500 })
+  seedKatalog('PULSA10', 9500)
   const p = db.effectivePrice(doni.id, 'PULSA10')
   assert.equal(p.hargaEfektif, 9500 + 1500) // 11000
   assert.equal(p.baseAdminMarkup, 0)
@@ -57,7 +69,8 @@ test('effectivePrice: per-product markup overrides general', () => {
   db.updateAgen(root.id, { markup: 300 })
   assert.equal(db.effectivePrice(r1.id, 'PULSA10').hargaEfektif, 9500 + 300 + 1000)
 
-  db.upsertProduk({ kode: 'DATA5', nama: 'Data 5', hargaModal: 15000 })
+  seedKatalog('DATA5', 15000)
+  db.upsertProdukIcs({ code: 'DATA5', name: 'Data 5', price: 15000, type: 'XDA', status: 'available', stock: 10 })
   db.setProdukMarkup('DATA5', 2000)
   const d = db.effectivePrice(r1.id, 'DATA5')
   assert.equal(d.baseAdminMarkup, 2000) // override, not general 300
@@ -98,10 +111,13 @@ test('transaksiStats', () => {
 })
 
 test('profitSummary scope by agenIds', () => {
+  // produk_id punya FK ke `produk` sesi; katalog global tidak punya id lokal.
+  db.upsertProdukIcs({ code: 'PULSA10', name: 'Pulsa 10', price: 9500, type: 'XDA', status: 'available', stock: 10 })
+  const produkId = db.raw.prepare(`SELECT id FROM produk WHERE kode = 'PULSA10'`).get().id
   db.insertTransaksi({
     idTrx: 'T2',
     agenId: doni.id,
-    produkId: 1,
+    produkId,
     produkKode: 'PULSA10',
     tujuan: '0812',
     hargaModal: 9500,
@@ -227,5 +243,9 @@ test('ppob parser', () => {
 
 after(() => {
   db.close()
-  rmSync(dir, { recursive: true, force: true })
+  try {
+    rmSync(dir, { recursive: true, force: true })
+  } catch {
+    // Windows kadang masih mengunci file SQLite sebentar
+  }
 })
