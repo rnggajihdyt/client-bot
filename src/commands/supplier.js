@@ -192,13 +192,19 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
       }),
     }
   }
-  // `empty` (stok 0) diteruskan ke ICS: sisa stok tidak ditebak lokal, jadi
-  // keputusan tersedia/tidak tetap di ICS. `gangguan` dengan stok > 0 tetap
-  // diteruskan juga: ICS yang memutuskan, bukan cermin lokal.
   if (freshMitra.saldo < p.hargaEfektif) {
     return {
       ok: false,
       line: formatOrderStatus({ nama, kode, tujuan: item.tujuan, status: 'gagal', detail: 'Saldo tidak cukup', saldo: freshMitra.saldo }),
+    }
+  }
+  // `empty` (stok 0) dan `gangguan` diteruskan ke ICS: keputusan tersedia/tidak
+  // tetap di ICS, bukan cermin lokal. Cek ini di sini hanya untuk hemat POST
+  // saat cermin jelas gangguan — tapi saldo dicek dulu (di atas) sebelum tolak.
+  if (p && p.status_supplier === 'gangguan') {
+    return {
+      ok: false,
+      line: formatOrderStatus({ nama, kode, tujuan: item.tujuan, status: 'gagal', detail: 'Produk gangguan/tidak tersedia', saldo: freshMitra.saldo }),
     }
   }
 
