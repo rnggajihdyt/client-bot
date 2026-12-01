@@ -502,6 +502,8 @@ export function openDb(path) {
   // Sinkron cermin katalog global ke tabel `produk` sesi ini. Hanya baris yang
   // sudah ada (pemilik markup) yang disentuh: produk tanpa markup tidak perlu
   // salinan di tiap sesi, harganya dibaca langsung dari katalog global.
+  // Cermin 230 baris kecil tapi 8 detik kalau tiap UPDATE disinkron ke disk.
+  // Satu transaksi = 1 fsync, bukan 230.
   db.refreshProdukMirror = () => {
     const rows = raw.prepare(`SELECT DISTINCT kode FROM produk`).all()
     const get = raw.prepare(`SELECT * FROM katalog WHERE kode = ?`)
@@ -509,19 +511,28 @@ export function openDb(path) {
       `UPDATE produk SET nama = ?, harga_modal = ?, kategori = ?, aktif = ?, stok = ?, status_supplier = ?, updated_at = ? WHERE kode = ?`
     )
     let n = 0
-    for (const r of rows) {
-      const p = get.get(r.kode)
-      if (!p) continue
-      n += upd.run(
-        p.nama,
-        p.harga_modal,
-        p.kategori,
-        p.status_supplier === 'available' ? 1 : 0,
-        p.stok,
-        p.status_supplier,
-        p.updated_at,
-        r.kode
-      ).changes
+    raw.exec('BEGIN')
+    try {
+      for (const r of rows) {
+        const p = get.get(r.kode)
+        if (!p) continue
+        n += upd.run(
+          p.nama,
+          p.harga_modal,
+          p.kategori,
+          p.status_supplier === 'available' ? 1 : 0,
+          p.stok,
+          p.status_supplier,
+          p.updated_at,
+          r.kode
+        ).changes
+      }
+      raw.exec('COMMIT')
+    } catch (err) {
+      try {
+        raw.exec('ROLLBACK')
+      } catch {}
+      throw err
     }
     return n
   }
