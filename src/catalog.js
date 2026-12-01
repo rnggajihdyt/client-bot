@@ -50,10 +50,10 @@ function katalog() {
 }
 
 // Produk CND (paket ribuan/token) tidak masuk database: bot fokus akrab dulu.
+// Setelah grup CH pindah ke `type`, `tipe` (nama paket) TIDAK boleh dipakai
+// mendeteksi CND — banyak paket XL memakai `tipe` bebas seperti "Combo".
 export function isCnd(p) {
-  const cat = String(p?.tipe ?? p?.category ?? '').toUpperCase()
-  const type = String(p?.type ?? '').toUpperCase()
-  return cat.includes('CND') || type.includes('cnd') || isCndCode(p?.kode_produk ?? p?.code)
+  return String(p?.type ?? '').toUpperCase().includes('CND') || isCndCode(p?.kode_produk ?? p?.code)
 }
 
 function normalizeRow(p) {
