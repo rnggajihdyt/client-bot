@@ -114,7 +114,7 @@ Ada empat hal yang harus dipisah tegas.
 
 Harga final = `modal + markup`. Saat order, **yang benar-benar dipotong keluar** dari saldo ICS U hanya **modal** (hangus ke provider) dan **profit uplink** (mengendap di kas owner sebagai utang bot ke uplink). **Markup komisi downline tidak dipotong** — uangnya tetap di saldo ICS U, hanya ditandai lewat sub-ledger bot sebagai milik downline penerima.
 
-Akibatnya setiap rupiah saldo/komisi downline **terbacking 100% oleh uang nyata** di saldo U. Tidak ada uang kosong di sub-ledger downline; **profit uplink berdiri sendiri** dan diback oleh kas owner.
+Akibatnya setiap rupiah saldo/komisi downline **terbacking penuh** oleh saldo U — dan saldo U sendiri pada gilirannya diback oleh kas owner (uang tunai deposit). Tidak ada uang kosong di sub-ledger downline; **profit uplink berdiri sendiri** dan diback langsung oleh kas owner.
 
 Aturan kunci:
 
