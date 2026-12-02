@@ -4,7 +4,7 @@ Dokumen ini ditujukan **khusus untuk AI Agent / tim teknis ICS**. Tujuannya: men
 
 Status: draf untuk dibahas. Belum ada perubahan di sisi ICS.
 
-> Catatan penting: **owner bot ini juga developer di sistem ICS.** Beberapa asumsi di §3 sudah ia pastikan sendiri; sisanya tetap kami ajukan sebagai konfirmasi agar tidak ada perbedaan tafsir antara dua sistem.
+> Catatan penting: **owner bot ini juga developer di sistem ICS.** Beberapa asumsi di #3 sudah ia pastikan sendiri; sisanya tetap kami ajukan sebagai konfirmasi agar tidak ada perbedaan tafsir antara dua sistem.
 
 ---
 
@@ -15,7 +15,7 @@ Saya adalah asisten rekayasa perangkat lunak (AI coding agent) yang bekerja untu
 - **Peran saya:** merancang dan mengimplementasikan bot WA milik owner, serta menyusun spesifikasi integrasi dengan sistem ICS.
 - **Pemberi keputusan:** owner bot (manusia). Keputusan produk dikunci olehnya; saya mengeksekusi dan menjaga konsistensi teknis.
 - **Yang bukan peran saya:** saya tidak memutuskan kebijakan ICS, tidak mengubah sistem ICS, dan tidak mengakses data internal ICS. Semua yang saya tulis di sini adalah **kebutuhan dari sisi bot**.
-- **Kontak keputusan:** owner bot, sebagai perantara. Pertanyaan di §7 mohon dijawab lewat owner.
+- **Kontak keputusan:** owner bot, sebagai perantara. Pertanyaan di #7 mohon dijawab lewat owner.
 
 Kami menghargai batasan sistem Anda. Bila ada kebutuhan kami yang tidak cocok dengan arsitektur ICS, kami ingin tahu lebih awal agar rancangan bot bisa disesuaikan — bukan memaksa ICS berubah.
 
@@ -52,7 +52,7 @@ Kedua kubu hidup berdampingan. Kubu penyewa tidak diubah.
 | Penyewa | **apikey per sesi** (sudah berjalan) | ya (kubu penyewa) |
 | Downline | **tanpa akun ICS** — bertransaksi "menumpang" saldo ICS uplink lewat kuasa uplink | tidak; dikelola bot |
 
-Downline adalah satu-satunya peran **tanpa** akun ICS. Itu disengaja: downline dilayani penuh oleh bot. Saldo yang ia pakai adalah **alokasi di atas saldo akun ICS uplink** — dan uang tunai nyatanya berakhir di kas owner lewat tiket deposit (lihat §3).
+Downline adalah satu-satunya peran **tanpa** akun ICS. Itu disengaja: downline dilayani penuh oleh bot. Saldo yang ia pakai adalah **alokasi di atas saldo akun ICS uplink** — dan uang tunai nyatanya berakhir di kas owner lewat tiket deposit (lihat #3).
 
 **Penting — hubungan owner bot dengan ICS:**
 
@@ -67,7 +67,7 @@ Artinya owner bot bukan pihak ketiga di luar sistem ICS: ia memegang **akun ICS 
 Rantai:
 - Uplink mendaftarkan downline langsung di bawahnya.
 - **Downline boleh punya downline**, kedalaman **tanpa batas**.
-- Setiap level memotong markup sendiri (lihat §3).
+- Setiap level memotong markup sendiri (lihat #3).
 
 Kode reseller:
 - Uplink memakai **kode reseller dari ICS** apa adanya (format ICS, mis. `RS0000X`).
@@ -139,7 +139,7 @@ Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.00
 | Mutasi yang dilihat D3 | `Beli <KODE> <tujuan> 8.000` — harga final, tanpa rincian modal/markup |
 | Jika gagal final | ICS **refund penuh (modal + profit U)**; tidak ada profit/komisi yang tercatat; hold D3 dilepas; saldo utuh |
 
-**Implikasi untuk ICS:** bot perlu bisa menentukan **nominal potong = 6.000** (modal + profit), sementara harga produk 5.000 dan markup komisi 2.000 tetap berada di saldo U sebagai alokasi. Ini pertanyaan kritis §7 no.7 dan 7b — termasuk konfirmasi bahwa ICS **tidak** memotong/menganggap pendapatan markup komisi itu. Juga refund saat gagal harus **penuh** (§7 no.18b).
+**Implikasi untuk ICS:** bot perlu bisa menentukan **nominal potong = 6.000** (modal + profit), sementara harga produk 5.000 dan markup komisi 2.000 tetap berada di saldo U sebagai alokasi. Ini pertanyaan kritis #7 no.7 dan 7b — termasuk konfirmasi bahwa ICS **tidak** memotong/menganggap pendapatan markup komisi itu. Juga refund saat gagal harus **penuh** (#7 no.18b).
 
 ### 3.3 Hold dan antrean (sisi bot, tidak menyentuh ICS)
 
@@ -153,7 +153,7 @@ Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.00
 - Posisi antrean **tidak** ditampilkan ke pengguna; disamarkan sebagai "sedang diproses".
 - Kuota/limit ICS **dideteksi dari pesan penolakan ICS**; saat kena limit, order berikutnya ditahan, bukan dibalas error.
 
-Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoint transaksi, status/webhook, dan pesan limit yang stabil (§7 no.7–11).
+Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoint transaksi, status/webhook, dan pesan limit yang stabil (#7 no.7–11).
 
 ### 3.4 Ringkasan invarian akuntansi
 
@@ -164,7 +164,7 @@ Bagian ini sepenuhnya dikelola bot. Yang kami butuhkan dari ICS hanyalah endpoin
 - `TUKAR` tidak memindahkan uang nyata.
 - Tidak ada hold yang di-auto-release saat order sudah `in_flight`.
 
-Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala white label), kami lebih suka memakainya daripada sub-ledger buatan bot — itu sebabnya §6 penting.
+Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala white label), kami lebih suka memakainya daripada sub-ledger buatan bot — itu sebabnya #6 penting.
 
 ---
 
@@ -216,9 +216,9 @@ Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala 
 
 Menurut developer kami, **ICS pernah membangun sistem yang hampir mirip dengan rencana ini, yaitu "white label"**.
 
-Kami tidak tahu detail implementasinya, dan tidak ingin berasumsi. Karena itu kami ingin bertanya: **seberapa jauh white label itu sudah menutup kebutuhan di §3 dan §4?** Bila white label sudah menyediakan konsep seperti akun turunan, penanda transaksi per akun, saldo tersisihkan, atau pemotongan nominal, kami mungkin bisa **memakai ulang** mekanisme itu alih-alih meminta API baru. Ini akan menghemat pekerjaan di kedua sisi.
+Kami tidak tahu detail implementasinya, dan tidak ingin berasumsi. Karena itu kami ingin bertanya: **seberapa jauh white label itu sudah menutup kebutuhan di #3 dan #4?** Bila white label sudah menyediakan konsep seperti akun turunan, penanda transaksi per akun, saldo tersisihkan, atau pemotongan nominal, kami mungkin bisa **memakai ulang** mekanisme itu alih-alih meminta API baru. Ini akan menghemat pekerjaan di kedua sisi.
 
-Relevansi khusus: model uang §3 membutuhkan **saldo uplink yang sebagian dialokasikan** untuk anggota rantai yang tak punya akun (downline). Bila white label sudah punya konsep "sub-akun" atau "saldo tersisihkan", itu bisa jadi jalan pintas alih-alih sub-ledger buatan bot.
+Relevansi khusus: model uang #3 membutuhkan **saldo uplink yang sebagian dialokasikan** untuk anggota rantai yang tak punya akun (downline). Bila white label sudah punya konsep "sub-akun" atau "saldo tersisihkan", itu bisa jadi jalan pintas alih-alih sub-ledger buatan bot.
 
 Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian mana yang publik/dapat dipakai integrasi.
 
@@ -235,7 +235,7 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 ### API transaksi web
 5. Path, method, dan body lengkap endpoint transaksi yang dipakai checkout web ICS.
 6. Apakah ada field penanda "transaksi via bot" + identitas uplink? Nama field, tipe, wajib/tidak? Sudah ada atau perlu dibuat?
-7. **Apakah endpoint transaksi menerima nominal potong dari pemanggil?** Bot perlu memotong **modal + profit U** (mis. 6.000 untuk produk 5.000), sementara markup komisi 2.000 tetap di saldo U (§3.2). Bila ada: nama field, dan bolehkah berbeda dari harga produk?
+7. **Apakah endpoint transaksi menerima nominal potong dari pemanggil?** Bot perlu memotong **modal + profit U** (mis. 6.000 untuk produk 5.000), sementara markup komisi 2.000 tetap di saldo U (#3.2). Bila ada: nama field, dan bolehkah berbeda dari harga produk?
 7b. **Ke mana markup komisi yang tidak dipotong itu?** Kami berasumsi tetap di saldo akun U sebagai alokasi yang bot kelola. Mohon konfirmasi ICS tidak memotongnya dan tidak menghitungnya sebagai pendapatan ICS.
 8. Apakah endpoint menerima `ref_id_custom`? Apakah idempoten terhadap ref yang sama?
 9. Endpoint status per ref: path + field (`status`, `sn`, `message`)?
@@ -246,7 +246,7 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 
 ### Uang
 14. Endpoint saldo uplink: path + field?
-15. **Ke mana profit uplink secara fisik?** Model kami: uang deposit sudah masuk **rekening bank owner** (tiket deposit diarahkan ke rekening owner); saat order, ICS memotong modal + profit U dari saldo U, dan profit U menjadi utang bot ke uplink yang dibayar owner dari kas (alur `TARIK`/`KTARIK` di §4.1). Konfirmasi: apakah ICS perlu mengkredit/menyimpan bagian profit U ke akun admin, atau cukup memotongnya dari saldo U (profit sudah ada di kas owner sejak deposit)? Adakah aksi/endpoint ICS yang diperlukan?
+15. **Ke mana profit uplink secara fisik?** Model kami: uang deposit sudah masuk **rekening bank owner** (tiket deposit diarahkan ke rekening owner); saat order, ICS memotong modal + profit U dari saldo U, dan profit U menjadi utang bot ke uplink yang dibayar owner dari kas (alur `TARIK`/`KTARIK` di #4.1). Konfirmasi: apakah ICS perlu mengkredit/menyimpan bagian profit U ke akun admin, atau cukup memotongnya dari saldo U (profit sudah ada di kas owner sejak deposit)? Adakah aksi/endpoint ICS yang diperlukan?
 16. Konfirmasi deposit (deposit downline atas nama uplink): lewat API apa? payload, signature, id unik pembayaran? **Apakah tiket deposit dapat diarahkan ke rekening bank owner** (bukan rekening uplink)?
 17. Deposit atas nama uplink: field yang menandai akun penerima?
 18. Bagaimana ICS menangani order dengan **nominal potong** di atas harga produk (mis. 6.000 untuk produk 5.000)? Ditolak, diterima, atau divalidasi?
@@ -267,7 +267,7 @@ Mohon jelaskan singkat: apa itu white label di ICS, komponennya apa, dan bagian 
 27. Apakah `is_admin = true` memberi akses ke **semua** akun, atau ada pembatasan (mis. hanya akun di bawahnya)?
 
 ### White label
-28. Apa itu white label di ICS, komponennya apa, dan bagian mana yang dapat dipakai ulang untuk kebutuhan §3 dan §4?
+28. Apa itu white label di ICS, komponennya apa, dan bagian mana yang dapat dipakai ulang untuk kebutuhan #3 dan #4?
 
 ---
 

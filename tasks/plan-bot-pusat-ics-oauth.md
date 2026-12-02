@@ -37,20 +37,20 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 ## Fase 1 — [blokir] OAuth + transaksi dasar
 
-**L1.1 OAuth client + callback** (US-002) — butuh §12 no.1–4
-**L1.2 Transaksi web API** (US-004) — butuh §12 no.5–9, 11
-**L1.3 Status order: webhook + poll** (US-004) — butuh §12 no.9
+**L1.1 OAuth client + callback** (US-002) — butuh #12 no.1–4
+**L1.2 Transaksi web API** (US-004) — butuh #12 no.5–9, 11
+**L1.3 Status order: webhook + poll** (US-004) — butuh #12 no.9
 
 ## Fase 2 — [blokir] Uang
 
-**L2.1 Deteksi limit & antrean aktif** (US-005) — butuh §12 no.11 (pesan limit persis)
-**L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh §12 no.14, 18, 22
+**L2.1 Deteksi limit & antrean aktif** (US-005) — butuh #12 no.11 (pesan limit persis)
+**L2.2 Komisi berjenjang + saldo downline** (US-006) — butuh #12 no.14, 18, 22
 **L2.3 Pencairan profit (tarik rekening)** (US-007) — tanpa API ICS; pembayaran diproses owner. Butuh keputusan `wd_min`/`wd_fee`
-**L2.4 Deposit downline via API ICS** (US-009) — butuh §12 no.16–18
+**L2.4 Deposit downline via API ICS** (US-009) — butuh #12 no.16–18
 
 ## Fase 2b — Prasyarat mutlak
 
-**[blokir] Nominal potong di API order** (§12 no.7, 7b, 18). Bot harus bisa menentukan potong = modal + profit, sementara markup komisi tidak dipotong (tetap di saldo U sebagai alokasi). Tanpa ini, akuntansi tidak seimbang. Jangan mulai Fase 2 sebelum ini jelas.
+**[blokir] Nominal potong di API order** (#12 no.7, 7b, 18). Bot harus bisa menentukan potong = modal + profit, sementara markup komisi tidak dipotong (tetap di saldo U sebagai alokasi). Tanpa ini, akuntansi tidak seimbang. Jangan mulai Fase 2 sebelum ini jelas.
 
 ## Fase 3 — Pelengkap
 
@@ -66,5 +66,5 @@ Urutan kerja disusun supaya tiap langkah bisa di-commit terpisah dan kubu penyew
 
 ## Yang harus dikirim ke agent ICS sekarang
 
-Ambil daftar §12 PRD (22 poin). Prioritas yang menahan Fase 1–2:
+Ambil daftar #12 PRD (22 poin). Prioritas yang menahan Fase 1–2:
 6 (field penanda bot), 7 (amount total + ref idempoten), 9 (endpoint status), 10 (webhook), 11 (pesan limit), 15 (API transfer profit), 16 (konfirmasi deposit).
