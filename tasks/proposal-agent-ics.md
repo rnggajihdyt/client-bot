@@ -106,7 +106,7 @@ Ada empat hal yang harus dipisah tegas.
 | Hal | Pemilik | Backing nyata | Diisi dari | Dipakai untuk |
 |---|---|---|---|---|
 | **Saldo ICS** | akun ICS uplink | kas owner — deposit downline diterima lewat tiket ICS yang tujuannya **rekening bank owner**, sementara ICS mengkredit saldo U | deposit (lewat API ICS) | modal + profit setiap order |
-| **Profit uplink** | uplink | kas owner (utang bot ke uplink, dicatat bot) | markup order downline di bawahnya | `TARIK` → tiket ke owner → owner transfer manual → `KTARIK` |
+| **Profit uplink** | uplink | kas owner (utang bot ke uplink, dicatat bot) | markup order downline di bawahnya | `TARIK` (hold) → tiket ke owner → owner transfer manual → `KTARIK` |
 | **Saldo bot** | downline | tetap di saldo ICS U (alokasi) | deposit (lewat ICS atas nama uplink) + TUKAR komisi | order; **tidak bisa** tarik rekening |
 | **Komisi** | downline | tetap di saldo ICS U (alokasi) | markup order downline di bawahnya | **hanya** TUKAR → saldo bot |
 
@@ -122,6 +122,7 @@ Aturan kunci:
 - **Saldo ICS U dipotong sebesar modal + profit** setiap order di rantai mana pun.
 - **Saldo bot + komisi downline = label alokasi** di atas saldo U. `TUKAR` hanya mengganti label, tidak memindahkan uang.
 - **Invarian ganda:** sub-ledger downline (saldo + komisi) ≤ saldo ICS U; **total liabilitas bot** (saldo + komisi downline + profit uplink belum ditarik) ≤ kas owner.
+- **Profit tersedia = total profit − ajuan tarik pending** (hold). Tanpa hold ini, uplink bisa mengirim `TARIK` dua kali sebelum `KTARIK` dan melebihi profitnya.
 
 ### 3.2 Contoh rantai 3 level
 
@@ -171,9 +172,9 @@ Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala 
 
 ### 4.1 Uplink
 - Transaksi atas namanya sendiri dengan harga ICS apa adanya.
-- `SAL` menampilkan **saldo ICS + profit tersedia**.
+- `SAL` menampilkan **saldo ICS + profit tersedia** (profit − hold tarik pending).
 - Melihat dan mendaftarkan downline (`DAFTAR`), mengatur markup (`MP`), menonaktifkan (`NA`/`AKTIF`), menghapus (`HAPUS`), daftar downline (`LDL`).
-- **Tarik profit ke rekening**: `TARIK.<nominal>.<NOREK>.<PIN>` atau `TARIK.<nominal>.<PIN>` (rekening terakhir). Bot mengirim **tiket TARIK** ke owner; owner transfer manual dari bank owner ke rekening uplink; owner konfirmasi `KTARIK` → profit uplink berkurang. Minimum + biaya diatur owner; satu rekening tersimpan, bisa ganti tujuan tiap ajuan.
+- **Tarik profit ke rekening**: `TARIK.<nominal>.<NOREK>.<PIN>` atau `TARIK.<nominal>.<PIN>` (rekening terakhir). Nominal langsung di-**hold** (`profit_pending`) sehingga tidak bisa diajukan dua kali. Bot mengirim **tiket TARIK** ke owner; owner transfer manual dari bank owner ke rekening uplink; owner konfirmasi `KTARIK` → profit uplink berkurang dan hold selesai. Owner menolak dengan `BTARIK.<id>` → hold dilepas tanpa mengurangi profit. Ajuan yang tidak diproses sampai kedaluwarsa (setting `wd_expire`, default 24 jam) dibatalkan otomatis dan uplink dinotifikasi. Minimum + biaya diatur owner; satu rekening tersimpan, bisa ganti tujuan tiap ajuan.
 - Nomor paralel (`TNO`/`HNO`), butuh PIN.
 
 ### 4.2 Downline
@@ -187,7 +188,7 @@ Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala 
 ### 4.3 Owner pusat
 - Semua command owner.
 - Rekap `LAPICS[rentang]` manual + otomatis tiap **tanggal 1 pukul 00:00 WIB**.
-- Mengatur `wd_min` dan `wd_fee`.
+- Mengatur `wd_min`, `wd_fee`, dan `wd_expire` (kedaluwarsa ajuan tarik).
 - Menerima notifikasi bila worker antrean macet (lalu worker di-restart otomatis).
 
 ---
@@ -204,7 +205,9 @@ Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala 
 - DB global `ics_users` + `ics_user_nomor`.
 - Router sesi pusat.
 - Antrean FIFO + ledger hold (`queued → in_flight → settled/released`).
+- Hold ajuan tarik profit (`pending → settled/rejected`), dengan `BTARIK` + kedaluwarsa otomatis.
 - Sub-ledger alokasi (saldo bot + komisi downline) di atas saldo ICS U.
+- Hold ajuan tarik profit; siklus `TARIK` (hold) → `KTARIK` (selesai) / `BTARIK` (tolak) / kedaluwarsa (batal otomatis).
 - Pencatatan profit uplink + komisi downline saat final sukses.
 - Katalog global (termasuk produk CND, diperlakukan sama).
 

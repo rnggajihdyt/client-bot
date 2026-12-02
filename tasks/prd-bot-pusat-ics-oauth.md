@@ -1,6 +1,6 @@
 # PRD: Bot Pusat untuk Pengguna ICS (OAuth)
 
-Status: draf v9 — model uang final: ICS potong **modal + profit U** dari saldo U, markup komisi downline **tetap di saldo U** (alokasi sub-ledger bot). Profit/komisi dicatat saat final SUKSES. Gagal final = **refund penuh** (modal + profit U). Profit uplink mengendap di **kas owner** sebagai utang bot ke uplink; pencairan lewat `TARIK` → owner transfer manual → `KTARIK`. Label "ICS" boleh ke uplink, dilarang ke downline/asing. Menunggu jawaban agent ICS (§12, 25 poin).
+Status: draf v9 — model uang final: ICS potong **modal + profit U** dari saldo U, markup komisi downline **tetap di saldo U** (alokasi sub-ledger bot). Profit/komisi dicatat saat final SUKSES. Gagal final = **refund penuh** (modal + profit U). Profit uplink mengendap di **kas owner** sebagai utang bot ke uplink; pencairan lewat `TARIK` (hold) → owner transfer manual → `KTARIK` (atau `BTARIK`/kedaluwarsa melepas hold). Label "ICS" boleh ke uplink, dilarang ke downline/asing. Menunggu jawaban agent ICS (§12, 25 poin).
 
 Perubahan v9 (hasil review v8):
 - Frasa "tanggung jawab uplink" dihapus; invarian §11.12 berlaku tunggal.
@@ -8,7 +8,7 @@ Perubahan v9 (hasil review v8):
 - Deposit "atomik" diganti "idempoten per id pembayaran + rekonsiliasi" (dua sistem berbeda tidak bisa satu transaksi DB).
 - Antrean: order `queued` yang melewati batas waktu **dibatalkan + hold dilepas + pesan "silakan coba lagi nanti"**, bukan dibiarkan di antrean (mencegah double-spend).
 - Refund final GAGAL = **penuh** (modal + profit U).
-- Profit uplink mengendap di kas owner sebagai utang bot; pencairan lewat `TARIK` → tiket ke owner → transfer manual → `KTARIK` mengurangi profit.
+- Profit uplink mengendap di kas owner sebagai utang bot; pencairan lewat `TARIK` → tiket ke owner → transfer manual → `KTARIK` mengurangi profit. Ajuan tarik di-**hold** (`profit_pending`) sampai `KTARIK`, ditolak lewat `BTARIK.<id>`, atau kedaluwarsa — mencegah double-withdraw.
 - CND: kubu pengguna (pusat) **ikut**; kubu penyewa tetap membuang CND.
 
 ## 1. Introduction
@@ -26,7 +26,7 @@ Uang tunai nyata berakhir di **kas owner** (owner = admin ICS). Deposit downline
 | Hal | Pemilik | Backing | Diisi | Dipakai |
 |---|---|---|---|---|
 | Saldo ICS | akun ICS uplink | kas owner (uang tunai sudah diterima owner) | deposit | modal + profit setiap order |
-| Profit uplink | uplink | kas owner (utang bot ke uplink) | markup order downline | `TARIK` → owner transfer manual → `KTARIK` |
+| Profit uplink | uplink | kas owner (utang bot ke uplink) | markup order downline | `TARIK` (hold) → owner transfer manual → `KTARIK` |
 | Saldo bot | downline (tanpa akun ICS) | **tetap di saldo ICS U** (alokasi) | deposit + TUKAR komisi | order; **tidak bisa** tarik ke rekening |
 | Komisi | downline | **tetap di saldo ICS U** (alokasi) | markup order downline | **hanya** TUKAR → saldo bot |
 
@@ -42,7 +42,7 @@ Saat order, dibayar harga final (`modal + markup`). Yang **benar-benar dipotong 
 Aturan tiap bagian:
 
 - **Saldo ICS** = uang nyata milik akun uplink. Semua order memakai saldo ini.
-- **Profit uplink bukan saldo bot.** Tidak ada kolom `saldo`/`komisi` untuk uplink. Profit dipotong keluar saat order, mengendap di kas owner sebagai utang bot ke uplink; pencairan lewat `TARIK` → tiket ke owner → owner transfer manual → `KTARIK` mengurangi profit.
+- **Profit uplink bukan saldo bot.** Tidak ada kolom `saldo`/`komisi` untuk uplink. Profit dipotong keluar saat order, mengendap di kas owner sebagai utang bot ke uplink; pencairan lewat `TARIK` → tiket ke owner → owner transfer manual → `KTARIK` mengurangi profit. **Profit tersedia = total profit − ajuan tarik pending** (hold); tanpa ini uplink bisa `TARIK` dua kali sebelum `KTARIK` dan melebihi profit.
 - **Saldo bot & komisi downline** hanya label di sub-ledger bot; fisiknya selalu di saldo ICS U. `TUKAR` hanya memindahkan label komisi → saldo bot, **tidak** memindahkan uang.
 - **Downline tak bisa tarik rekening** (hanya order + TUKAR).
 
@@ -74,7 +74,7 @@ Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.00
 1. D3 deposit 10.000 lewat API ICS atas nama **U**; ICS menerbitkan tiket deposit dengan tujuan **rekening bank owner**, sehingga uang tunai masuk ke owner dan saldo akun ICS U bertambah 10.000.
 2. ICS konfirmasi ke bot → bot menambah **saldo bot D3 +10.000** di sub-ledger (alokasi atas saldo U itu). Konfirmasi idempoten per id pembayaran.
 3. D3 order → saldo bot D3 berkurang, dan saldo ICS U berkurang sebesar modal + profit; markup komisi tetap.
-4. Pencairan ke uplink: uplink ajukan `TARIK.<nominal>.<NOREK>.<PIN>` (atau `TARIK.<nominal>.<PIN>` pakai rekening terakhir) → bot kirim tiket TARIK ke owner → owner transfer manual dari bank owner ke rekening uplink → owner konfirmasi `KTARIK` → profit U berkurang.
+4. Pencairan ke uplink: uplink ajukan `TARIK.<nominal>.<NOREK>.<PIN>` (atau `TARIK.<nominal>.<PIN>` pakai rekening terakhir) → bot **menahan** nominal itu sebagai `profit_pending` (hold) → bot kirim tiket TARIK ke owner → owner transfer manual dari bank owner ke rekening uplink → owner konfirmasi `KTARIK` → profit U berkurang dan hold dilepas. Jika ditolak/gagal transfer, owner `BTARIK.<id>` → hold dilepas tanpa mengurangi profit. Jika tidak diproses sampai kedaluwarsa, hold dilepas otomatis.
 
 Konsekuensi yang harus dijaga:
 
@@ -221,7 +221,9 @@ Rantai:
 - [ ] Saldo bot downline bertambah dari deposit (lewat ICS atas nama uplink) + `TUKAR` komisi; fisiknya tetap di saldo ICS U
 - [ ] Saldo downline = saldo bot miliknya; fisiknya terbacking oleh saldo ICS U (invarian §11.12), bukan "tanggung jawab uplink"
 - [ ] Ajuan tarik rekening: **uplink saja**, dari profit, lewat `TARIK.<nominal>.<NOREK>.<PIN>` atau `TARIK.<nominal>.<PIN>` (rekening terakhir); bot kirim tiket TARIK ke owner; owner transfer manual lalu konfirmasi `KTARIK` → profit uplink berkurang; rekening tersimpan satu per uplink, bisa diganti tujuan saat mengajukan; minimum + biaya dari setting owner
-- [ ] `SAL` uplink menampilkan **saldo ICS + profit tersedia**
+- [ ] **Hold profit saat ajuan tarik**: saat `TARIK` diterima, nominal langsung di-hold sebagai `profit_pending` (tabel/tanda pada catatan tarik, status `pending`); profit tersedia = total profit − `profit_pending`; ajuan melebihi profit tersedia → ditolak dengan pesan sisa profit
+- [ ] Siklus ajuan tarik: `pending` → `KTARIK` (owner, transfer selesai) → profit berkurang, hold selesai; `BTARIK.<id>` (owner) → ditolak, hold dilepas tanpa mengurangi profit; kedaluwarsa (batas diatur owner, default 24 jam) → dibatalkan otomatis, hold dilepas, uplink dinotifikasi
+- [ ] `SAL` uplink menampilkan **saldo ICS + profit tersedia** (profit − hold pending)
 - [ ] Profit sudah dipotong keluar dari saldo U saat order, jadi **tidak perlu** fitur "pindah profit → saldo ICS"; pencairan hanya tarik ke rekening yang diproses owner
 - [ ] `SAL` downline menampilkan saldo + komisi; `LAP` downline tetap tersedia (tanpa rincian markup)
 - [ ] PIN wajib untuk tarik + tambah/hapus nomor paralel (TUKAR tidak perlu PIN)
@@ -267,6 +269,8 @@ Rantai:
 
 **Acceptance Criteria:**
 - [ ] Setting `wd_min` dan `wd_fee` per deployment, diubah lewat perintah owner
+- [ ] Setting `wd_expire` (kedaluwarsa ajuan tarik pending, default 24 jam), diubah lewat perintah owner
+- [ ] Ajuan kedaluwarsa: otomatis dibatalkan, hold profit dilepas, uplink dinotifikasi
 - [ ] Penarikan di bawah minimum ditolak dengan pesan nominal minimum
 - [ ] Biaya dipotong dari nominal; jumlah bersih tampil di ajuan tarik
 - [ ] Perubahan setting tidak memengaruhi ajuan yang sudah dibuat
@@ -280,6 +284,7 @@ Rantai:
 - FR-4: Router pusat: uplink/downline → transaksi; admin tenant → arahan; asing → balas "Anda bukan mitra kami"; downline nonaktif → "Status mitra anda sedang nonaktif"; uplink nonaktif → "Hubungi owner ICS".
 - FR-4b: Kata "ICS" hanya boleh muncul di balasan ke uplink; dilarang di balasan downline dan asing.
 - FR-5: Order memakai API transaksi web ICS dengan field penanda bot + identitas uplink.
+- FR-5b: Tarik profit memakai hold: `profit_tersedia = total_profit − total_tarik_pending`; `TARIK` men-hold nominal, `KTARIK` mengurangi profit + melepas hold, `BTARIK.<id>` / kedaluwarsa melepas hold tanpa mengurangi profit.
 - FR-6: Katalog global; CND ikut, tanpa perlakuan khusus.
 - FR-7: Status: webhook utama + poll cadangan; idempoten per ref.
 - FR-8: Alasan gagal selalu `cleanSupplierReason`.
@@ -291,7 +296,7 @@ Rantai:
 - FR-14: Deposit downline lewat API ICS atas nama uplink → tiket deposit ke **rekening bank owner** → saldo ICS U + saldo bot downline; proses **idempoten per id pembayaran** (`deposit_seen`) + rekonsiliasi berkala (dua sistem berbeda tidak bisa satu transaksi atomik).
 - FR-15: PIN wajib untuk tarik + tambah/hapus nomor; `TUKAR` tanpa PIN.
 - FR-16: Laporan akhir periode per akun ICS, manual (`LAPICS`) + otomatis tanggal 1, ke chat owner.
-- FR-17: Minimum & biaya tarik profit diatur owner (setting per deployment).
+- FR-17: Minimum & biaya tarik profit diatur owner (setting per deployment); kedaluwarsa ajuan tarik pending (`wd_expire`) juga dapat diatur.
 - FR-18: Worker antrean macet → notifikasi owner + restart otomatis.
 - FR-19: Uplink nonaktif tidak memblokir downline; downline tetap bayar harga penuh.
 - FR-20: Ledger hold `saldo_hold`: saldo tersedia downline = `saldo - hold aktif`; hold dilepas saat final gagal; auto-release (15 menit, batas dapat diubah owner) hanya untuk status `queued` dan **membatalkan order** + melepas hold + pesan "silakan coba lagi nanti"; order `in_flight` tidak pernah auto-release.
@@ -321,6 +326,7 @@ Rantai:
 - Setting `wd_min` / `wd_fee` disimpan di DB sesi pusat; perintah owner untuk mengubahnya.
 - Worker antrean dipantau heartbeat; macet → log + notif owner + restart worker (bukan restart proses bot).
 - Tabel `saldo_hold`: `agen_id`, `id_trx`, `nominal`, `created_at`, `status` (`held|in_flight|settled|released`). Sumber kebenaran saldo downline yang boleh dibelanjakan.
+- Tabel `tarik_hold` (atau kolom status pada catatan tarik): `ics_user_id`, `id_tarik`, `nominal`, `created_at`, `expires_at`, `status` (`pending|settled|rejected`). Profit tersedia = total profit − Σ`pending`. Sumber kebenaran profit uplink yang boleh diajukan.
 - Downline memakai ulang skema `agen` (`saldo` + `komisi` + `addKomisi` + `TUKAR`); uplink memakai tabel profit terpisah, tanpa kolom saldo/komisi.
 - Uplink & downline menyumbang ke rantai: uplink menyumbang **profit** (dipotong keluar), downline menyumbang **komisi** (alokasi di saldo U). Keduanya dicatat sekali saat **final SUKSES**.
 - Deposit downline lewat API ICS (gateway = sebutan sistem ICS). Detail endpoint/webhook masuk topik AGENT ICS.
@@ -341,7 +347,7 @@ Rantai:
 2. **Uplink tidak punya saldo bot/komisi**: profit = data markup; dipotong keluar saat order dan dibayar owner.
 3. **Model potong (final)**: ICS memotong **modal + profit U** dari saldo U. Markup komisi downline **tidak** dipotong; tetap di saldo U sebagai alokasi sub-ledger bot. Contoh 8.000 = potong 6.000 (modal 5.000 + profit 1.000), 2.000 komisi tetap di saldo U.
 4. **Tidak ada "pindah profit → saldo ICS"**: profit sudah dipotong keluar saat order. Realisasi hanya tarik ke rekening.
-5. **Tarik ke rekening**: hanya uplink, dari profit; minimum + biaya **dapat diatur owner** (setting per deployment), pembayaran diproses owner.
+5. **Tarik ke rekening**: hanya uplink, dari profit; `TARIK` me-hold nominal (`profit_pending`) sebelum tiket; minimum + biaya + kedaluwarsa **dapat diatur owner** (setting per deployment), pembayaran diproses owner; `KTARIK` menyelesaikan, `BTARIK.<id>` menolak, kedaluwarsa membatalkan otomatis.
 6. **Downline punya `saldo` + `komisi`**: `TUKAR` (tanpa PIN) hanya memindahkan label komisi → saldo bot; uangnya sudah ada di saldo U. Tidak bisa tarik rekening. Deposit lewat API ICS atas nama uplink.
 7. **Uplink nonaktif**: downline tetap bisa transaksi harga penuh (sama seperti tenant).
 8. **Laporan**: manual (`LAPICS[rentang]`) **dan** otomatis tiap tanggal 1 ke chat owner.
@@ -362,7 +368,7 @@ Rantai:
 23. **Laporan otomatis** tiap tanggal 1 pukul 00:00 WIB.
 24. **Token OAuth dienkripsi at-rest**; auto-release hold tidak menyentuh order `in_flight`.
 25. **Deposit downline**: atas nama uplink; tiket deposit ICS tujuannya **rekening bank owner** — uang tunai masuk ke owner, saldo akun ICS U bertambah. Proses **idempoten per id pembayaran** + rekonsiliasi, bukan atomik.
-26. **Profit uplink mengendap di kas owner** sebagai utang bot ke uplink; pencairan lewat `TARIK.<nominal>.<NOREK>.<PIN>` atau `TARIK.<nominal>.<PIN>` (rekening terakhir) → bot kirim tiket TARIK ke owner → owner transfer manual dari bank owner → owner konfirmasi `KTARIK` → profit berkurang. Fitur ajukan tarik tetap disediakan ke uplink.
+26. **Profit uplink mengendap di kas owner** sebagai utang bot ke uplink; pencairan lewat `TARIK.<nominal>.<NOREK>.<PIN>` atau `TARIK.<nominal>.<PIN>` (rekening terakhir) → nominal langsung di-**hold** (`profit_pending`) → bot kirim tiket TARIK ke owner → owner transfer manual dari bank owner → owner konfirmasi `KTARIK` → profit berkurang + hold dilepas. Owner bisa menolak lewat `BTARIK.<id>` (hold dilepas tanpa mengurangi profit); ajuan tidak diproses sampai kedaluwarsa dibatalkan otomatis. Fitur ajukan tarik tetap disediakan ke uplink.
 27. **Refund final GAGAL = penuh** (modal + profit U): hold downline dilepas, tidak ada profit/komisi yang tercatat, saldo utuh.
 
 ## 12. Pertanyaan untuk agent ICS (perantara: owner)
