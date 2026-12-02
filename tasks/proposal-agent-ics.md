@@ -52,7 +52,7 @@ Kedua kubu hidup berdampingan. Kubu penyewa tidak diubah.
 | Penyewa | **apikey per sesi** (sudah berjalan) | ya (kubu penyewa) |
 | Downline | **tanpa akun ICS** — bertransaksi "menumpang" saldo ICS uplink lewat kuasa uplink | tidak; dikelola bot |
 
-Downline adalah satu-satunya peran **tanpa** akun ICS. Itu disengaja: downline dilayani penuh oleh bot, dan saldo ICS yang dipakai tetap milik uplink.
+Downline adalah satu-satunya peran **tanpa** akun ICS. Itu disengaja: downline dilayani penuh oleh bot. Saldo yang ia pakai adalah **alokasi di atas saldo akun ICS uplink** — dan uang tunai nyatanya berakhir di kas owner lewat tiket deposit (lihat §3).
 
 **Penting — hubungan owner bot dengan ICS:**
 
@@ -205,9 +205,8 @@ Bila ICS memiliki cara alami menegakkan invarian ini (mis. sub-saldo native ala 
 - DB global `ics_users` + `ics_user_nomor`.
 - Router sesi pusat.
 - Antrean FIFO + ledger hold (`queued → in_flight → settled/released`).
-- Hold ajuan tarik profit (`pending → settled/rejected`), dengan `BTARIK` + kedaluwarsa otomatis.
+- Hold ajuan tarik profit (`pending → settled/rejected`): `TARIK` men-hold, `KTARIK` menyelesaikan, `BTARIK.<id>` menolak, kedaluwarsa membatalkan otomatis.
 - Sub-ledger alokasi (saldo bot + komisi downline) di atas saldo ICS U.
-- Hold ajuan tarik profit; siklus `TARIK` (hold) → `KTARIK` (selesai) / `BTARIK` (tolak) / kedaluwarsa (batal otomatis).
 - Pencatatan profit uplink + komisi downline saat final sukses.
 - Katalog global (termasuk produk CND, diperlakukan sama).
 
