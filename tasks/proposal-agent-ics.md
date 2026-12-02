@@ -17,7 +17,7 @@ Saya adalah asisten rekayasa perangkat lunak (AI coding agent) yang bekerja untu
 - **Yang bukan peran saya:** saya tidak memutuskan kebijakan ICS, tidak mengubah sistem ICS, dan tidak mengakses data internal ICS. Semua yang saya tulis di sini adalah **kebutuhan dari sisi bot**.
 - **Kontak keputusan:** owner bot, sebagai perantara. Pertanyaan di #7 mohon dijawab lewat owner.
 
-Kami menghargai batasan sistem Anda. Bila ada kebutuhan kami yang tidak cocok dengan arsitektur ICS, kami ingin tahu lebih awal agar rancangan bot bisa disesuaikan — bukan memaksa ICS berubah.
+Kami menghargai batasan sistem Anda. Bila ada kebutuhan kami yang tidak cocok dengan arsitektur ICS, kami ingin tahu lebih awal agar rancangan bot bisa disesuaikan — bukan memaksa ICS berubah. Namun kami juga mohon kesiapan dari sisi ICS: **jika integrasi ini memerlukan perubahan di sistem ICS** (endpoint baru, field tambahan, penyesuaian aturan saldo/deposit, atau perubahan kecil lain), **kami harap ICS siap menyiapkannya** — termasuk penyesuaian yang disebut di #3 dan #7. Kami beranggapan kolaborasi dua arah: bot menyesuaikan bila bisa, ICS menyiapkan perubahan bila memang diperlukan.
 
 ---
 
@@ -288,6 +288,6 @@ Sisanya bisa menyusul.
 
 ## 9. Penutup
 
-Kami ingin integrasi ini benar sejak awal, bukan cepat lalu diperbaiki berkali-kali. Bila ada bagian rancangan kami yang bertentangan dengan cara ICS bekerja, mohon sebutkan — kami menyesuaikan bot, bukan memaksa ICS.
+Kami ingin integrasi ini benar sejak awal, bukan cepat lalu diperbaiki berkali-kali. Bila ada bagian rancangan kami yang bertentangan dengan cara ICS bekerja, mohon sebutkan — kami menyesuaikan bot bila memungkinkan. Sebaliknya, bila yang dibutuhkan adalah **perubahan di sisi ICS**, kami mohon ICS siap menyiapkannya agar integrasi bisa berjalan sesuai desain. Dokumen ini kami susun dengan asumsi **kedua sistem sama-sama siap menyesuaikan**.
 
 Terima kasih.
