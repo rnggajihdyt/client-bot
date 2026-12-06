@@ -3,7 +3,7 @@
 Status: draf v12 — model uang final: ICS potong **modal_bot + profit U** dari saldo U, markup komisi downline **tetap di saldo U** (alokasi sub-ledger bot). Profit/komisi dicatat saat final SUKSES. Gagal final = **refund penuh** (modal_bot + profit U). Profit uplink mengendap di **kas owner** sebagai utang bot ke uplink; pencairan lewat `TARIK` (hold) → owner transfer manual → `KTARIK` (atau `BTARIK`/kedaluwarsa melepas hold). Label "ICS" boleh ke uplink, dilarang ke downline/asing.
 
 Perubahan v12 (koreksi kontradiksi v11 terhadap kode ICS, per 2026-12-04):
-- **Endpoint order dibetulkan**: `POST /reseller/trx` (API reseller), bukan "API transaksi web". `markup_amount` = Σ profit rantai, komisi downline tidak dikirim. (#3, US-004, FR-5)
+- **Endpoint order dibetulkan**: `POST /bot/trx` (API reseller), bukan "API transaksi web". `markup_amount` = Σ profit rantai, komisi downline tidak dikirim. (#3, US-004, FR-5)
 - **Rate limit diketahui** (bukan "belum diketahui"): 30 trx/menit, 1 katalog/5 detik per `kodereseller`. (#9)
 - **Tanpa refresh token**: token SSO = JWT `wl_integration_token` tanpa expiry, dienkripsi at-rest. (#9)
 - **Alur OAuth diselaraskan** dengan #13 no.1 / analisis #6.1: authorize ICS butuh JWT login dashboard; bot hanya simpan `state` + redirect ke halaman `/sso` ICS; `state` divalidasi bot sendiri. (US-002)
@@ -11,8 +11,8 @@ Perubahan v12 (koreksi kontradiksi v11 terhadap kode ICS, per 2026-12-04):
 - **FR-26 baru**: guard ICS (anti-dup 48 jam, duplicate-pending < 1 menit, anti-loss, RDA penuh, stok 0) diteruskan apa adanya, bukan error sistem.
 
 Perubahan v11 (klarifikasi harga & katalog, per 2026-12-04):
-- **Istilah harga dipertegas** (#2.1): `modal_bot` = `price` dari `/reseller/products` = `harga_original + api_global_markup` (fallback `harga_final` bila markup API produk itu = 0). `modal_supplier` = `rekap.harga_supplier`. `harga_jual_bot` = `modal_bot + Σ markup rantai`.
-- **Katalog bot: fetch `/reseller/products` SEKALI** pakai satu token service, cache, layani semua uplink (#2.2). Harga global & identik untuk semua reseller API, jadi tidak perlu fetch per-uplink. **Tidak** memakai `/api/products` (itu harga retail publik = `harga_final`, bukan harga yang dipotong `/reseller/trx`). Nol perubahan ICS untuk katalog.
+- **Istilah harga dipertegas** (#2.1): `modal_bot` = `price` dari /reseller/products = `harga_original + api_global_markup` (fallback `harga_final` bila markup API produk itu = 0). `modal_supplier` = `rekap.harga_supplier`. `harga_jual_bot` = `modal_bot + Σ markup rantai`.
+- **Katalog bot: fetch /reseller/products SEKALI** pakai satu token service, cache, layani semua uplink (#2.2). Harga global & identik untuk semua reseller API, jadi tidak perlu fetch per-uplink. **Tidak** memakai `/api/products` (itu harga retail publik = `harga_final`, bukan harga yang dipotong `/reseller/trx`). Nol perubahan ICS untuk katalog.
 
 Perubahan v10 (jawaban agent ICS per 2026-12-03, rincian di #13):
 - **"Modal" = PoV reseller ICS**: yang dipotong ICS bukan harga supplier, melainkan `harga` (harga ICS yang dilihat uplink) + `markup_amount`. Contoh #3.2 tetap berlaku.
@@ -56,7 +56,7 @@ Uang tunai nyata berakhir di **kas owner** (owner = admin ICS). Deposit downline
 | Istilah | Formula | Makna | Lokasi kode |
 |---|---|---|---|
 | `modal_supplier` | `harga_original` (atau kandidat supplier termurah) | HPP yang dibayar ICS ke supplier | `TransactionService.js:189` → `rekap.harga_supplier` |
-| `modal_bot` | `price` dari `/reseller/products` = `harga_original + api_global_markup` (fallback `harga_final` kalau markup API produk itu = 0) | Harga yang **dipotong** dari saldo uplink saat order | `ResellerController.js:322-329` → `rekap.harga` |
+| `modal_bot` | `price` dari /reseller/products = `harga_original + api_global_markup` (fallback `harga_final` kalau markup API produk itu = 0) | Harga yang **dipotong** dari saldo uplink saat order | `ResellerController.js:322-329` → `rekap.harga` |
 | `harga_jual_bot` | `modal_bot + Σ markup rantai` | Harga yang dilihat & dibayar downline | bot |
 
 `modal_bot` = PoV reseller ICS: yang dipotong ICS bukan harga supplier, melainkan `harga` (harga ICS yang dilihat uplink) + `markup_amount`. `modal_supplier` tidak pernah dipakai ICS sebagai dasar potong. **Bot wajib memakai `modal_bot` (bukan `modal_supplier`) sebagai modal.**
@@ -100,13 +100,13 @@ Rantai **U** (uplink, akun ICS) → **D1** → **D2** → **D3**. Modal ICS 5.00
 
 ### 2.2 Sumber harga & katalog (keputusan v11)
 
-**Katalog bot diambil SEKALI dari `GET /reseller/products`** memakai **satu token service** (akun ICS owner/uplink designated), lalu di-cache di bot (mis. 60 detik) dan dipakai untuk **semua uplink**. Tidak ada fetch per-uplink.
+**Katalog bot diambil SEKALI dari GET /reseller/products** memakai **satu token service** (akun ICS owner/uplink designated), lalu di-cache di bot (mis. 60 detik) dan dipakai untuk **semua uplink**. Tidak ada fetch per-uplink.
 
 Alasan (dikonfirmasi kode ICS):
-- Harga `/reseller/products` **global** — dihitung dari katalog global + `api_global_markups` global, tidak menyentuh data user (`ResellerController.js:251-268`). Semua `kodereseller` dapat `price` identik.
+- Harga /reseller/products **global** — dihitung dari katalog global + `api_global_markups` global, tidak menyentuh data user (`ResellerController.js:251-268`). Semua `kodereseller` dapat `price` identik.
 - `price` = `modal_bot` yang **persis** dipotong `/reseller/trx` (formula identik `ResellerController.js:322-329`). Bot tidak boleh hitung ulang modal sendiri.
 - Harga berubah / stok menyusut cepat → cache pendek (60s) membuat bot selalu hampir realtime tanpa membanjiri ICS. Di sisi ICS `ProductService` sudah cache stok 5s, produk 5m.
-- Rate limit `GET /reseller/products` = 1 req/5s per `kodereseller` (`routes/index.js:195-202`); dengan 1 token + cache 60s, tidak tercapai.
+- Rate limit GET /reseller/products = 1 req/5s per `kodereseller` (`routes/index.js:195-202`); dengan 1 token + cache 60s, tidak tercapai.
 
 **JANGAN pakai `GET /api/products` untuk katalog bot.** Endpoint itu publik & mengembalikan **harga retail** (`harga_final = harga_original + general_markup − discount`), **bukan** `modal_bot`. Memakainya membuat bot salah hitung modal → bisa rugi diam-diam saat `api_global_markup` ≠ `general_markup`. (Mengubah `/api/products` agar mengekspos harga reseller juga ditolak: membocorkan harga reseller ke publik & menduplikasi logika harga.)
 
@@ -133,8 +133,8 @@ Konsekuensi yang harus dijaga:
 
 - Satu nomor bot pusat melayani banyak akun ICS tanpa tabrakan data.
 - Tanpa apikey dan tanpa pairing untuk kubu pengguna; ikatan hanya lewat OAuth dashboard ICS.
-- Order kubu pengguna memakai API reseller `POST /reseller/trx` (bukan "API web" dashboard), dengan penanda bot + identitas uplink.
-- Harga kubu pengguna = harga ICS apa adanya (`modal_bot` dari `/reseller/products`, satu katalog global di-cache); markup hanya berlaku ke downline.
+- Order kubu pengguna memakai API reseller `POST /bot/trx` (bukan "API web" dashboard), dengan penanda bot + identitas uplink.
+- Harga kubu pengguna = harga ICS apa adanya (`modal_bot` dari /reseller/products, satu katalog global di-cache); markup hanya berlaku ke downline.
 - Nomor asing dibalas "Anda bukan mitra kami"; nomor asing yang bukan pelanggan tidak dibiarkan menggantung.
 - Format balasan transaksi identik dengan kubu penyewa.
 
@@ -208,11 +208,11 @@ Rantai:
 **Description:** Sebagai pengguna ICS, saya transaksi lewat bot pusat dan saldo ICS saya terpotong.
 
 **Acceptance Criteria:**
-- [ ] Katalog global apa adanya (dari `GET /reseller/products`, satu token service, cache), produk CND ikut (perlakuan sama seperti produk lain); `stok` sentinel CND (9999) tidak ditampilkan ke downline — hanya label availability
-- [ ] Order dikirim ke `POST /reseller/trx` (API reseller, `Authorization: Bearer` token OAuth/SSO uplink) body `{product_code, dest_number, ref_id_custom, markup_amount, order_source:'bot'}` dengan penanda "via bot" + identitas uplink
+- [ ] Katalog global apa adanya (dari GET /reseller/products, satu token service, cache), produk CND ikut (perlakuan sama seperti produk lain); `stok` sentinel CND (9999) tidak ditampilkan ke downline — hanya label availability
+- [ ] Order dikirim ke `POST /bot/trx` (API khusus Bot Pusat; JWT `aud='bot'`) body `{product_code, dest_number, ref_id_custom, markup_amount, order_source:'bot'}` dengan penanda "via bot" + identitas uplink
 - [ ] `markup_amount` = Σ profit rantai (profit U + profit senior uplink); komisi downline **tidak** dikirim (tidak dipotong ICS)
 - [ ] Uplink: bayar harga ICS. Downline: bayar harga ICS + markup rantai uplink
-- [ ] `modal_bot` = `price` dari `/reseller/products` (bukan `harga_final` retail); snapshot harga saat order; re-fetch/validasi sebelum POST
+- [ ] `modal_bot` = `price` dari /reseller/products (bukan `harga_final` retail); snapshot harga saat order; re-fetch/validasi sebelum POST
 - [ ] Saldo ICS dipotong = **modal_bot + profit uplink**; markup komisi downline **tetap di saldo ICS U** sebagai alokasi (tidak dipotong)
 - [ ] Profit uplink + komisi downline dicatat **saat status final SUKSES** (webhook/poll, snapshot rantai saat order), bukan saat enqueue maupun saat POST 200 pending
 - [ ] POST 200 = status `in_flight`/pending: hold tetap, profit/komisi belum dicatat
@@ -328,12 +328,12 @@ Rantai:
 - FR-3: Callback memetakan akun ICS → nomor utama; konflik ditolak.
 - FR-4: Router pusat: uplink/downline → transaksi; admin tenant → arahan; asing → balas "Anda bukan mitra kami"; downline nonaktif → "Status mitra anda sedang nonaktif"; uplink nonaktif → "Hubungi owner ICS".
 - FR-4b: Kata "ICS" hanya boleh muncul di balasan ke uplink; dilarang di balasan downline dan asing.
-- FR-5: Order memakai `POST /reseller/trx` (API reseller) dengan field penanda bot + identitas uplink; `markup_amount` = Σ profit rantai, komisi downline tidak dikirim.
+- Order memakai `POST /bot/trx` (jalur khusus Bot Pusat, JWT `aud='bot'`) dengan field penanda bot + identitas uplink; `markup_amount` = Σ profit rantai, komisi downline tidak dikirim.
 - FR-5b: Tarik profit memakai hold: `profit_tersedia = total_profit − total_tarik_pending`; `TARIK` men-hold nominal, `KTARIK` mengurangi profit + melepas hold, `BTARIK.<id>` / kedaluwarsa melepas hold tanpa mengurangi profit.
-- FR-6: Katalog global dari `GET /reseller/products` dengan **satu token service**, cache di bot, dipakai semua uplink (harga global identik). CND ikut, tanpa perlakuan khusus (stok sentinel 9999 tidak ditampilkan ke mitra). **Bukan `/api/products`** (itu harga retail, bukan `modal_bot`).
+- FR-6: Katalog global dari GET /reseller/products dengan **satu token service**, cache di bot, dipakai semua uplink (harga global identik). CND ikut, tanpa perlakuan khusus (stok sentinel 9999 tidak ditampilkan ke mitra). **Bukan `/api/products`** (itu harga retail, bukan `modal_bot`).
 - FR-7: Status: webhook utama + poll cadangan; idempoten per ref. ICS memisahkan tujuan webhook berdasarkan `order_source`: order `bot` dikirim ke webhook bot, order lain ke webhook WL yang sudah ada — tidak menimpa.
 - FR-8: Alasan gagal selalu `cleanSupplierReason`.
-- FR-9: Harga uplink = `modal_bot` (harga ICS, `price` `/reseller/products`); harga downline = `modal_bot` + markup rantai.
+- FR-9: Harga uplink = `modal_bot` (harga ICS, `price` /reseller/products); harga downline = `modal_bot` + markup rantai.
 - FR-10: Saldo ICS dipotong **modal_bot + profit uplink**; markup komisi downline **tetap di saldo ICS U** (alokasi sub-ledger). Profit + komisi dicatat saat **final SUKSES**; mutasi mitra = harga final saja.
 - FR-11: Antrean FIFO persisten per uplink; deteksi limit dari pesan ICS; hold saldo downline saat masuk antrean; disamarkan sebagai "diproses".
 - FR-12: Saldo bot hanya milik downline: deposit + TUKAR komisi; hanya order + TUKAR, tanpa tarik rekening. Fisiknya tetap di saldo ICS U. Uplink hanya profit (tarik ke rekening).
@@ -366,7 +366,7 @@ Rantai:
 
 ## 9. Technical Considerations
 
-- Batas rate ICS (diketahui, #13 no.13): `POST /reseller/trx` 30/menit, `GET /reseller/products` 1/5 detik, per `kodereseller`. Bot jaga antrean FIFO agar tidak kena 429.
+- Batas rate ICS (diketahui, #13 no.13): `POST /bot/trx` 30/menit, GET /reseller/products 1/5 detik, per `kodereseller`. Bot jaga antrean FIFO agar tidak kena 429.
 - Antrean persisten: tabel `order_queue` di DB sesi pusat, worker tunggal, `SELECT ... WHERE status='queued' ORDER BY id` per uplink.
 - Mutasi downline tidak boleh memperlihatkan `markup_admin`/`markup_total`; hanya `harga_efektif`.
 - Token SSO = JWT `wl_integration_token` **tanpa refresh token** (#13 no.4); **dienkripsi at-rest** (mis. AES-256-GCM, key di `.env`), `token_ref` tidak masuk log.
@@ -452,7 +452,7 @@ Rantai:
 ### Identitas
 21. API menuliskan nomor WA ke profil ICS (dashboard menampilkan "WhatsApp terhubung")?
 22. API memutus ikatan nomor (dipanggil saat HNO nomor utama / akun nonaktif)?
-23. Katalog: endpoint yang sama `/reseller/products` atau versi publik? Harga per user atau global?
+23. Katalog: endpoint yang sama /reseller/products atau versi publik? Harga per user atau global?
 24. Apakah ICS sudah punya struktur downline/reseller bertingkat, atau bot yang sepenuhnya memegang rantai? (Menentukan siapa sumber kebenaran rantai markup.)
 
 ## 13. Jawaban Agent ICS (2026-12-03, dicocokkan kode ICS master)
@@ -464,12 +464,12 @@ Sumber rincian: `tasks/analysis-bot-pusat-ics.md`. Jawaban singkat:
 2. Ya — via `ALLOWED_REDIRECT_URIS` (env, comma-separated). **Belum diisi untuk domain bot → wajib diisi sebelum produksi.** Sekarang kosongnya berarti semua URI diterima (warning saja).
 3. Payload verify: `ics_user_id, username, name, email, phone, balance, wl_integration_token, counters`. **`kodereseller` belum ada → ICS tambah 1 field.** `phone` = `users.nomor` tanpa akhiran JID.
 4. Tidak ada refresh token. `wl_integration_token` = JWT tanpa expiry. **Pemisahan WL vs bot** (keputusan): token diberi `aud`/`client` (`wl` | `bot`), dua `SSO_CLIENT_SECRET_*`, dua allowlist, dan `resellerAuth` menolak `aud != 'wl'` — leak satu tidak membuka platform lain.
-5. `POST /reseller/trx`, body `{product_code, dest_number, ref_id_custom, markup_amount}`, apikey via `Authorization: Bearer`.
+5. `POST /bot/trx`, body `{product_code, dest_number, ref_id_custom, markup_amount}`, apikey via `Authorization: Bearer`.
 6. Kolom internal `rekap.order_source` ada, tapi API reseller belum meneruskannya → ICS tambah field opsional `order_source` (whitelist `bot`) di body.
-7. **Ya** — `markup_amount` diterima dan dipotong di atas `harga`: `totalRequired = harga + markupVal` (TransactionService). **Definisi `harga` = `modal_bot` = harga ICS yang dilihat uplink** (`price` dari `/reseller/products` = `harga_original + api_global_markups`, fallback `harga_final` bila markup API = 0), bukan harga supplier (lihat 18).
+7. **Ya** — `markup_amount` diterima dan dipotong di atas `harga`: `totalRequired = harga + markupVal` (TransactionService). **Definisi `harga` = `modal_bot` = harga ICS yang dilihat uplink** (`price` dari /reseller/products = `harga_original + api_global_markups`, fallback `harga_final` bila markup API = 0), bukan harga supplier (lihat 18).
 7b. Ya, aman: hanya `markup_amount` yang dipotong. Markup komisi tidak dikirim = tidak pernah keluar dari `users.saldo`, tidak dicatat sebagai pendapatan ICS.
 8. Ya, `ref_id_custom`; idempoten — ref sama → `Transaksi sudah ada`, tidak potong ulang (dicek per `refid + kodereseller`).
-9. `GET /reseller/trx/:refid` → `{refid, product, dest, status, sn, message, price, last_update}`; `message` sudah lewat sanitasi supplier.
+9. `GET /bot/trx/:refid` → `{refid, product, dest, status, sn, message, price, last_update}`; `message` sudah lewat sanitasi supplier.
 10. Webhook ke `api_keys.webhook_url` (satu per kodereseller), HMAC-SHA256 header `X-Signature` (key = `api_key_hash`) + `X-Global-Secret`, retry 5x (0/3/6/12/24s), log `reseller_callback_logs`. **Per 4 (keputusan): ICS memisahkan tujuan webhook per `order_source`** — order `bot` ke webhook bot, order lain ke webhook WL; tidak menimpa. Deposit webhook (`deposit.success`/`deposit.failed`) ikut aturan ini.
 11. Rate limit API = HTTP **429**, teks tetap: `'Terlalu banyak request transaksi, silakan coba lagi setelah 1 menit.'` / `'...silakan tunggu 5 detik.'`. Penolakan level supplier **tidak stabil** (sudah dibersihkan `cleanSupplierReason`) — bot jangan deteksi limit dari teks; saran: ICS tambah `error_code` eksplisit.
 12. HTTP **402**, `Saldo operasional tidak cukup. Saldo Anda: Rp X, Dibutuhkan: Rp Y`.
@@ -487,7 +487,7 @@ Sumber rincian: `tasks/analysis-bot-pusat-ics.md`. Jawaban singkat:
 ### Identitas
 19. Baca saja via `phone` di payload verify; API tulis nomor WA belum ada — lewat dashboard admin.
 20. Belum ada; lewat dashboard admin.
-21. `/reseller/products`, harga global per katalog (bukan per user). **Keputusan v11**: bot fetch sekali dengan satu token service, cache; bukan `/api/products` (harga retail, bukan `modal_bot`).
+21. /reseller/products, harga global per katalog (bukan per user). **Keputusan v11**: bot fetch sekali dengan satu token service, cache; bukan `/api/products` (harga retail, bukan `modal_bot`).
 22. ICS **tidak punya** struktur downline bertingkat → rantai & markup sumber kebenarannya bot. ✅ sesuai PRD.
 23. Ya, apikey dan token SSO menunjuk entitas sama (`users` per `kodereseller`) — satu akun bisa merangkap penyewa + uplink.
 
@@ -499,7 +499,7 @@ Sumber rincian: `tasks/analysis-bot-pusat-ics.md`. Jawaban singkat:
 28. WL ICS = SSO + `wl_integration_token` + `markup_amount` (Cross-Profit Lock) + webhook bertanda tangan + deposit API. **Bukan sub-akun** — tidak ada saldo tersisihkan native, tidak ada downline bertingkat. Sub-ledger di sisi bot tetap dibutuhkan.
 
 ### Kerja sisi ICS hasil jawaban ini (urutan)
-1. Wajib kecil: `kodereseller` di payload verify; `order_source` opsional di `POST /reseller/trx` + cabang routing `NotificationService` untuk `bot`; isi `ALLOWED_REDIRECT_URIS` produksi.
+1. Wajib kecil: `kodereseller` di payload verify; `order_source` opsional di `POST /bot/trx` + cabang routing `NotificationService` untuk `bot`; isi `ALLOWED_REDIRECT_URIS` produksi.
 2. Wajib keamanan: pemisahan kredensial OAuth (`client`/`aud`, dua secret, dua allowlist, `resellerAuth` tolak `aud != 'wl'`); webhook bot dipisah per `order_source` (tujuan webhook bot via env/setting, **bukan hardcode port** — port 3000 lokal sudah dipakai frontend).
 3. Opsional: `is_active`/`verif` di `GET /reseller/profile`; endpoint rekonsiliasi; `error_code` penolakan supplier.
 4. Tunda (YAGNI): webhook kedua per kredensial, admin S2S, API tulis nomor WA.
