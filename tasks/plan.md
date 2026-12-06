@@ -1,8 +1,10 @@
 # Plan Implementasi: Bot Pusat ICS (OAuth)
 
 Untuk: AI Agent `bot-client` (Botwa).
-Sumber kebenaran: `prd-bot-pusat-ics-oauth (2).md` (v12) + `tasks/analysis-bot-pusat-ics.md` (kontrak kode ICS).
+Sumber kebenaran: `integration/prd-bot-pusat-ics-oauth.md` (v13) + `tasks/analysis-bot-pusat-ics.md` (kontrak kode ICS).
 Sifat: rencana kerja. Bukan keputusan baru — turunan langsung PRD v11.
+
+Catatan v13 (2026-12-06): semua endpoint Bot Pusat memakai prefix `/bot/*` (`botAuth`, JWT `aud='bot'`). Kontrak `/reseller/*` tetap untuk WL. Plan ini sudah diselaraskan; sisi ICS sudah menyediakan `/bot/*`.
 
 ---
 
@@ -39,12 +41,12 @@ src/icsuser/
   oauth.js         // /oauth/start, /oauth/callback (state, code→token, PIN)
   tokenStore.js    // AES-256-GCM encrypt/decrypt; token_ref (hash) spt log
   identity.js      // resolve pengirim: uplink | downline | tenant | asing
-  catalog.js       // fetch /reseller/products SEKALI (token service), cache 60s
+  catalog.js       // fetch /bot/products SEKALI (token service), cache 60s
   pricing.js       // hitung rantai markup, snapshot harga saat order
   ledger.js        // sub-ledger: saldo bot, komisi, hold, profit uplink
   queue.js         // FIFO persisten per uplink, worker tunggal
-  order.js         // POST /reseller/trx, webhook + poll, idempoten per ref
-  deposit.js       // POST /reseller/deposit + deposit_seen + rekonsiliasi
+  order.js         // POST /bot/trx, webhook + poll, idempoten per ref
+  deposit.js       // POST /bot/deposit + deposit_seen + rekonsiliasi
   withdraw.js      // TARIK hold → tiket owner → KTARIK/BTARIK/kedaluwarsa
   router.js        // gerbang pesan sesi pusat (US-003)
   commands.js      // DAFTAR/MP/NA/AKTIF/HAPUS/GPN/LDL/TUKAR/SAL/LAP/TNO/HNO/TARIK...
@@ -104,7 +106,7 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [ ] Owner pusat tetap punya semua command owner.
 
 ### Fase C — Katalog & harga (US-004, FR-6, FR-9)
-- [ ] `catalog.js`: fetch `GET /reseller/products` **sekali** pakai token service, cache 60s, serve semua uplink. **Jangan** `/api/products`.
+- [ ] `catalog.js`: fetch `GET /bot/products` **sekali** pakai token service, cache 60s, serve semua uplink. **Jangan** `/api/products`.
 - [ ] `pricing.js`: `modal_bot` = `price` katalog. `harga_jual_bot = modal_bot + Σ markup rantai`. Snapshot rantai + harga saat order.
 - [ ] CND ikut (perlakuan sama); jangan tampilkan `stok` 9999 sentinel CND ke downline.
 - [ ] Rate limit: 1 fetch/60s jauh di bawah 1 req/5s ICS. Aman.
@@ -112,10 +114,10 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 ### Fase D — Order, antrean, hold (US-004, US-005, FR-7, FR-11, FR-20, FR-24, FR-25, FR-26)
 - [ ] `queue.js`: FIFO persisten per uplink, worker tunggal, heartbeat. Macet → notif owner + restart worker.
 - [ ] `ledger.js` `saldo_hold`: saat `queued` hold saldo bot downline; uplink order tanpa hold.
-- [ ] `order.js` POST `/reseller/trx` `{product_code, dest_number, ref_id_custom, markup_amount, order_source:'bot'}`:
+- [ ] `order.js` POST `/bot/trx` `{product_code, dest_number, ref_id_custom, markup_amount, order_source:'bot'}`:
   - `markup_amount = Σ profit rantai` (profit U + profit senior uplink). Komisi downline **tidak** dikirim.
   - POST 200 pending → `in_flight`, hold tetap, profit/komisi **belum** dicatat.
-  - Final SUKSES (webhook utama / poll `GET /reseller/trx/:refid` cadangan) → settle: potong saldo bot, catat profit+komisi sekali, idempoten per ref.
+  - Final SUKSES (webhook utama / poll `GET /bot/trx/:refid` cadangan) → settle: potong saldo bot, catat profit+komisi sekali, idempoten per ref.
   - Final GAGAL → ICS refund penuh; hold dilepas; tak ada profit/komisi.
   - `timeout_pending` → **bukan gagal**, hold tetap, tunggu final.
   - Alasan gagal → `cleanSupplierReason`.
@@ -139,7 +141,7 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [ ] Lupa PIN → ulang OAuth; tanpa lock.
 
 ### Fase G — Deposit (US-009, FR-14)
-- [ ] `deposit.js` POST `/reseller/deposit` (atas nama uplink) + `/reseller/deposit/methods`.
+- [ ] `deposit.js` POST `/bot/deposit` (atas nama uplink) + `/bot/deposit/methods`.
 - [ ] Tiket tujuan rekening global owner (`bca_account_no`, owner=admin ICS) — tanpa field baru.
 - [ ] Konfirmasi → tambah saldo bot downline. Idempoten `deposit_seen` + rekonsiliasi berkala (bukan atomik).
 - [ ] Webhook deposit **tanpa HMAC** → validasi `X-Global-Secret` saja.
@@ -157,11 +159,11 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 | Kebutuhan | Endpoint | Catatan |
 |---|---|---|
 | Tukar code | `POST /sso/verify` | butuh `kodereseller` di payload (gap #1 ICS) |
-| Order | `POST /reseller/trx` | `markup_amount` dipotong di atas `harga`; idempoten per `refid+kodereseller` |
-| Status | `GET /reseller/trx/:refid` | poll cadangan |
-| Katalog | `GET /reseller/products` | global, 1 req/5s, `price`=modal_bot |
-| Saldo | `GET /reseller/profile` | `balance` |
-| Deposit | `POST /reseller/deposit` | rekening global owner |
+| Order | `POST /bot/trx` | `markup_amount` dipotong di atas `harga`; idempoten per `refid+kodereseller` |
+| Status | `GET /bot/trx/:refid` | poll cadangan |
+| Katalog | `GET /bot/products` | global, 1 req/5s, `price`=modal_bot |
+| Saldo | `GET /bot/profile` | `balance` |
+| Deposit | `POST /bot/deposit` | rekening global owner |
 | Webhook trx | `api_keys.webhook_url`/bot | HMAC `X-Signature`+`X-Global-Secret`, retry 5x |
 | Webhook deposit | idem | **tanpa HMAC**, hanya `X-Global-Secret` |
 
@@ -184,7 +186,7 @@ Urutan (dari analisis #8):
 5. Isi `ALLOWED_REDIRECT_URIS_*` + override `X-Global-Secret`/`WL_SECRET`.
 6. Opsional: `is_active`/`verif` di profil; endpoint rekonsiliasi; `error_code`.
 
-Katalog: **tidak ada** perubahan ICS (pakai `/reseller/products` existing).
+Katalog: **tidak ada** perubahan ICS (Bot Pusat pakai `/bot/products`, jalur WL `/reseller/products`).
 
 ---
 
