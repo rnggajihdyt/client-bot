@@ -81,18 +81,18 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 
 ## 4. To-do berfase (petakan US/FR)
 
-### Fase A — Fondasi (US-001, US-002)
-- [ ] `db.js` + `schema.sql`, migrasi idempoten (buka 2x tidak gandakan).
-- [ ] `normalizeNohp` → semua nomor `0…`.
-- [ ] `tokenStore.js` AES-256-GCM; `token_ref` = hash, **tak pernah** masuk log.
-- [ ] `oauth.js`:
-  - `GET /oauth/start` → `state` acak (sekali pakai, TTL 10 mnt) → simpan `state`, redirect ke halaman `/sso` ICS. Bot **tidak** memanggil `/sso/authorize` sendiri (butuh JWT login dashboard).
-  - Alur ICS (analisis #6.1): tombol dashboard → `/sso` (login JWT) → ICS `POST /sso/authorize` → frontend redirect ke `<BOT_CALLBACK>&code=<code>&state=<bot>` (query `state` bot ikut terbawa).
-  - `GET /oauth/callback` → tukar `code` (`POST /sso/verify {code, client_secret}`), ambil `ics_user_id, nama, phone`. `kode_reseller` dari payload verify (setelah gap ICS #1) atau decode JWT.
-  - `state` validasi bot sendiri (sekali pakai, TTL 10 mnt, HMAC).
-  - PIN wajib saat OAuth → `pin_hash`.
+### Fase A — Fondasi (US-001, US-002) ✅
+- [x] `db.js` + skema inline, migrasi idempoten (buka 2x tidak gandakan). `schema.sql` terpisah dilewati: skema tetap satu blok, `CREATE TABLE IF NOT EXISTS`.
+- [x] `normalizeNohp` → semua nomor `0…`.
+- [x] `tokenStore.js` AES-256-GCM; `token_ref` = ciphertext, **tak pernah** masuk log.
+- [x] `oauth.js`:
+  - `GET /oauth/start` form PIN → `state` acak (sekali pakai, TTL 10 mnt) → redirect ke halaman `/sso` ICS. Bot **tidak** memanggil `/sso/authorize` sendiri (butuh JWT login dashboard).
+  - Alur ICS (analisis #6.1): tombol dashboard → `/sso` (login JWT) → ICS `POST /sso/authorize` → frontend redirect ke `<BOT_CALLBACK>?code=<code>&state=<bot>` (query `state` bot ikut terbawa).
+  - `GET /oauth/callback` → tukar `code` (`POST /sso/verify {code, client_secret}`), ambil `ics_user_id, nama, phone`. `kode_reseller` dari payload verify (fallback decode JWT).
+  - `state` validasi bot sendiri (sekali pakai, TTL 10 mnt; acak DB-backed — HMAC tidak perlu).
+  - PIN wajib saat OAuth → `pin_hash` (dipegang baris `oauth_state` sampai callback).
   - Nomor sudah terikat akun lain → tolak, jangan timpa.
-- [ ] Test: state salah/kedaluwarsa ditolak; `token_ref` tak muncul di log.
+- [x] Test: state salah/kedaluwarsa ditolak; `token_ref` tak muncul di log (8 test PASS).
 
 ### Fase B — Identitas & router (US-003)
 - [ ] `identity.js` resolve: `ics_users`+`ics_user_nomor` → `agen` → tenant registry → asing.
