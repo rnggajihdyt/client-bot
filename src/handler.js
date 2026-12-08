@@ -13,6 +13,10 @@ import { icsConfig } from './webhook.js'
 import { apiKeyPrompt, extractApiKey, setupApiKey, sameNumberProblem, sessionReadyText } from './apikey.js'
 import { createHumanController } from './human.js'
 import { tryDirectOrder } from './commands/supplier.js'
+import { openIcsDb } from './icsuser/db.js'
+import { resolvePusatIdentity } from './icsuser/identity.js'
+import { routePusat } from './icsuser/router.js'
+import { pusatReplyText } from './icsuser/notify.js'
 
 const commandPrefix = config.commandPrefix
 const owners = (process.env.OWNERS ?? '')
@@ -25,6 +29,14 @@ const INACTIVE = 'Akun Anda nonaktif'
 const UNKNOWN_COOLDOWN_MS = 24 * 60 * 60 * 1000
 const SESSION_DIR = config.sessionDir
 const sessionPath = (id) => `${SESSION_DIR}/${id}.sqlite`
+
+// DB global ICS hidup satu per proses (sama seperti katalog): semua sesi pusat
+// membaca identitas uplink dari file ini.
+let icsDbHandle = null
+function icsUserDb() {
+  if (!icsDbHandle) icsDbHandle = openIcsDb(config.icsUsersPath)
+  return icsDbHandle
+}
 
 // Super admin (OWNERS) commands — handled before the mitra command table.
 const SUPER_COMMANDS = new Set(['sesi', 'sesibuat', 'sesion', 'sesioff', 'sesihapus', 'laptrx', 'webreport'])
@@ -118,7 +130,24 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     }
     const isSuper = owners.some((o) => numbers.includes(o))
     const isAdmin = Boolean(mitra && mitra.senior_id == null)
-    if (!mitra && !isSuper) {
+
+    // -- gerbang sesi pusat (kubu pengguna ICS) --
+    // Sesi pusat = sesi bootstrap owner (tanpa admin_nohp). Owner tetap lolos
+    // ke semua command super; identitas lain dirutekan (uplink/downline/tenant/asing).
+    const pusatSession = registry.isBootstrapSession(sessionId) && !registry.getSession(sessionId)?.admin_nohp
+    let pusatIdentity = null
+    if (pusatSession && !isSuper) {
+      pusatIdentity = resolvePusatIdentity({ icsDb: icsUserDb(), sessionDb: db, numbers })
+      const decision = routePusat({ identity: pusatIdentity })
+      if (!decision.proceed) {
+        await h.onIncoming()
+        if (config.autoRead) await markRead(client, event)
+        await safeSend(client, event.key.remoteJid, decision.reply, undefined, log)
+        return
+      }
+    }
+
+    if (!mitra && !isSuper && !pusatIdentity) {
       const mode = String(process.env.UNKNOWN_SENDER_MODE ?? config.unknownSenderMode ?? 'always').toLowerCase()
       if (mode === 'ignore') return
       if (mode === 'once') {
@@ -232,6 +261,24 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       isSuper,
       deactivated,
       db,
+      pusatIdentity,
+      icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
+      // Balasan untuk kubu pengguna: saring label "ICS" kecuali ke uplink.
+      pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
+    }
+
+    // ponytail: permukaan command uplink ICS (CH/REK/order/SAL) baru ada di Fase
+    // C/D. Sampai itu, akui ikatan saja agar tidak jatuh ke "Command failed".
+    if (pusatIdentity?.kind === 'uplink') {
+      await safeSend(
+        client,
+        event.key.remoteJid,
+        `Akun ICS *${pusatIdentity.user.nama || pusatIdentity.user.ics_user_id}* terhubung. ` +
+          'Fitur transaksi bot pusat sedang disiapkan.',
+        undefined,
+        log
+      )
+      return
     }
 
     const command = getCommand(parsed.cmd)

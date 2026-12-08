@@ -94,16 +94,17 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
   - Nomor sudah terikat akun lain → tolak, jangan timpa.
 - [x] Test: state salah/kedaluwarsa ditolak; `token_ref` tak muncul di log (8 test PASS).
 
-### Fase B — Identitas & router (US-003)
-- [ ] `identity.js` resolve: `ics_users`+`ics_user_nomor` → `agen` → tenant registry → asing.
-- [ ] `router.js` gerbang `UNKNOWN_SENDER_MODE` sesi pusat:
+### Fase B — Identitas & router (US-003) ✅
+- [x] `identity.js` resolve: `ics_users`+`ics_user_nomor` → `agen` → tenant registry → asing. Prioritas uplink > downline > admin tenant > asing.
+- [x] `router.js` gerbang `UNKNOWN_SENDER_MODE` sesi pusat:
   - uplink/downline aktif → transaksi
   - admin tenant → "Ini bot pusat. Gunakan bot toko Anda" (+no toko bila ada)
-  - asing → **"Anda bukan mitra kami"** (sekali)
+  - asing → **"Anda bukan mitra kami"**
   - downline nonaktif → **"Status mitra anda sedang nonaktif"**
   - uplink nonaktif → **"Hubungi owner ICS"**
-- [ ] `notify.js` `stripSupplierLabel` wajib di jalur downline & asing; kata "ICS" hanya ke uplink.
-- [ ] Owner pusat tetap punya semua command owner.
+- [x] `notify.js` `pusatReplyText` pakai `stripSupplierLabel`; kata "ICS" hanya ke uplink.
+- [x] Owner pusat tetap punya semua command owner (gate pusat dilewati `isSuper`).
+- [x] Test 7 PASS (identitas, prioritas, teks router persis, label).
 
 ### Fase C — Katalog & harga (US-004, FR-6, FR-9)
 - [ ] `catalog.js`: fetch `GET /bot/products` **sekali** pakai token service, cache 60s, serve semua uplink. **Jangan** `/api/products`.
