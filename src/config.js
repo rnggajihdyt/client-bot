@@ -27,6 +27,8 @@ export const config = {
   syncIntervalMin: Number(process.env.SYNC_INTERVAL_MIN ?? 1),
   // Katalog ICS global (satu file untuk semua sesi)
   katalogPath: process.env.KATALOG_PATH ?? '.data/katalog.sqlite',
+  // DB global kubu pengguna ICS (OAuth): satu file, semua uplink.
+  icsUsersPath: process.env.ICS_USERS_PATH ?? '.data/ics_users.sqlite',
   // Read-only web report (dashboard per session). Empty REPORT_TOKEN => localhost only.
   reportPort: Number(process.env.REPORT_PORT ?? 8090),
   reportHost: process.env.REPORT_HOST ?? '127.0.0.1',

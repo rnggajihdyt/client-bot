@@ -1,0 +1,126 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(tmpdir(), 'icsuser-faseA-'))
+const DB = join(dir, 'ics_users.sqlite')
+
+const { openIcsDb } = await import('../src/icsuser/db.js')
+const { encryptToken, decryptToken, tokenKey, tokenFingerprint } = await import('../src/icsuser/tokenStore.js')
+const { buildStartUrl, handleCallback, checkPin } = await import('../src/icsuser/oauth.js')
+
+// Kunci test tetap: token roundtrip deterministik.
+const TEST_KEY = Buffer.alloc(32, 7)
+
+test('tokenStore: roundtrip AES-256-GCM + varian kunci', () => {
+  const enc = encryptToken('jwt-token-abc', TEST_KEY)
+  assert.ok(enc.startsWith('v1:'))
+  assert.equal(decryptToken(enc, TEST_KEY), 'jwt-token-abc')
+  // token_ref tidak pernah plaintext
+  assert.ok(!enc.includes('jwt-token-abc'))
+  // fingerprint pendek & stabil
+  assert.equal(tokenFingerprint('x'), tokenFingerprint('x'))
+  assert.equal(tokenFingerprint('x').length, 12)
+})
+
+test('tokenStore: decrypt gagal (kunci salah / payload rusak) → string kosong', () => {
+  const enc = encryptToken('Rahasia', TEST_KEY)
+  assert.equal(decryptToken(enc, Buffer.alloc(32, 9)), '')
+  assert.equal(decryptToken(enc.slice(0, -8), TEST_KEY), '')
+  assert.equal(decryptToken('', TEST_KEY), '')
+  assert.equal(decryptToken('bukan-format', TEST_KEY), '')
+})
+
+test('db: upsertUser baru + normalisasi nomor 0…', () => {
+  const db = openIcsDb(DB)
+  const r = db.upsertUser({
+    icsUserId: 'U1',
+    nama: 'Budi',
+    kodeReseller: 'RS0001',
+    nohp: '628123456789',
+    pinHash: 'scrypt$salt$hash',
+    tokenRef: 'v1:encrypted',
+  })
+  assert.ok(r.ok)
+  const u = db.findByNohp('08123456789')
+  assert.ok(u)
+  assert.equal(u.wa_nohp, '08123456789')
+  assert.equal(u.kode_reseller, 'RS0001')
+  db.close()
+})
+
+test('db: nomor terikat akun lain → tolak, jangan timpa', () => {
+  const db = openIcsDb(DB)
+  const a = db.upsertUser({ icsUserId: 'U2', nohp: '08122222', pinHash: 'h', tokenRef: 't' })
+  assert.ok(a.ok)
+  // 628122222 = variasi 08122222 → harus ditolak
+  const b = db.upsertUser({ icsUserId: 'U3', nohp: '628122222', pinHash: 'h', tokenRef: 't' })
+  assert.equal(b.ok, false)
+  assert.match(b.error, /sudah terikat/)
+  // Akun sama boleh ikat ulang nomor yang sama
+  const again = db.upsertUser({
+    icsUserId: 'U2',
+    nohp: '628122222',
+    pinHash: 'h2',
+    tokenRef: 't2',
+  })
+  assert.ok(again.ok)
+  assert.equal(again.user.pin_hash, 'h2')
+  db.close()
+})
+
+test('db: state sekali pakai + kedaluwarsa ditolak', () => {
+  const db = openIcsDb(DB)
+  const s = db.createState('scrypt$salt$hash', 1000)
+  const row = db.consumeState(s)
+  assert.ok(row)
+  assert.equal(row.pin_hash, 'scrypt$salt$hash')
+  // kedua kalinya → undefined
+  assert.equal(db.consumeState(s), undefined)
+  // expired
+  const exp = db.createState('scrypt$salt$hash', -5)
+  assert.equal(db.consumeState(exp), undefined)
+  db.close()
+})
+
+test('oauth: buildStartUrl butuh PIN valid + redirect ke halaman /sso ICS', () => {
+  const db = openIcsDb(DB)
+  const bad = buildStartUrl(db, { pin: '12' })
+  assert.equal(bad.ok, false)
+  const env = {
+    BOT_PUBLIC_URL: 'https://bot.example.com',
+    ICS_SSO_BASE: 'https://api.ics-store.my.id',
+    ICS_WEB_BASE: 'https://apps-ku.com',
+  }
+  // inject env untuk oauthEnv
+  const prev = { ...process.env }
+  Object.assign(process.env, env)
+  const out = buildStartUrl(db, { pin: '1234' })
+  assert.ok(out.ok)
+  assert.ok(out.url.startsWith('https://apps-ku.com/sso?'))
+  assert.ok(out.url.includes('client=bot'))
+  assert.ok(decodeURIComponent(out.url).includes('/oauth/callback?state='))
+  Object.keys(env).forEach((k) => delete process.env[k])
+  Object.assign(process.env, prev)
+  db.close()
+})
+
+test('oauth: handleCallback tolak code/state kosong + salah', async () => {
+  const db = openIcsDb(DB)
+  const a = await handleCallback(db, { code: '', state: '', clientSecret: 's' })
+  assert.equal(a.ok, false)
+  assert.equal(a.status, 400)
+  const b = await handleCallback(db, { code: 'c', state: 'nope', clientSecret: 's' })
+  assert.equal(b.ok, false)
+  assert.equal(b.status, 400)
+  db.close()
+})
+
+test('checkPin: verify scrypt', async () => {
+  const { hashPin } = await import('../src/auth.js')
+  const user = { pin_hash: hashPin('1234') }
+  assert.ok(checkPin(user, '1234'))
+  assert.equal(checkPin(user, '9999'), false)
+})
