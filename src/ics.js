@@ -43,4 +43,29 @@ export const ics = {
     }),
   status: (baseUrl, apiKey, refId) =>
     call(baseUrl, apiKey, `/api/reseller/trx/${encodeURIComponent(refId)}`),
+
+  // ---- Bot Pusat (jalur /bot/*, JWT aud='bot') ----
+  bot: {
+    products: (baseUrl, token) => call(baseUrl, token, '/api/bot/products'),
+    profile: (baseUrl, token) => call(baseUrl, token, '/api/bot/profile'),
+    order: (baseUrl, token, { productCode, dest, refId, markupAmount }) =>
+      call(baseUrl, token, '/api/bot/trx', {
+        method: 'POST',
+        body: {
+          product_code: productCode,
+          dest_number: dest,
+          ref_id_custom: refId,
+          markup_amount: markupAmount ?? 0,
+          order_source: 'bot',
+        },
+      }),
+    status: (baseUrl, token, refId) =>
+      call(baseUrl, token, `/api/bot/trx/${encodeURIComponent(refId)}`),
+    depositMethods: (baseUrl, token) => call(baseUrl, token, '/api/bot/deposit/methods'),
+    createDeposit: (baseUrl, token, body) =>
+      call(baseUrl, token, '/api/bot/deposit', { method: 'POST', body }),
+    depositStatus: (baseUrl, token, refId) =>
+      call(baseUrl, token, `/api/bot/deposit/${encodeURIComponent(refId)}`),
+    deposits: (baseUrl, token) => call(baseUrl, token, '/api/bot/deposits'),
+  },
 }

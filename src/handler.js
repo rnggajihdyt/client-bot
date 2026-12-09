@@ -13,7 +13,7 @@ import { icsConfig } from './webhook.js'
 import { apiKeyPrompt, extractApiKey, setupApiKey, sameNumberProblem, sessionReadyText } from './apikey.js'
 import { createHumanController } from './human.js'
 import { tryDirectOrder } from './commands/supplier.js'
-import { openIcsDb } from './icsuser/db.js'
+import { getIcsDb } from './icsuser/db.js'
 import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
@@ -34,7 +34,7 @@ const sessionPath = (id) => `${SESSION_DIR}/${id}.sqlite`
 // membaca identitas uplink dari file ini.
 let icsDbHandle = null
 function icsUserDb() {
-  if (!icsDbHandle) icsDbHandle = openIcsDb(config.icsUsersPath)
+  if (!icsDbHandle) icsDbHandle = getIcsDb(config.icsUsersPath)
   return icsDbHandle
 }
 

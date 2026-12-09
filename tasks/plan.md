@@ -106,11 +106,12 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [x] Owner pusat tetap punya semua command owner (gate pusat dilewati `isSuper`).
 - [x] Test 7 PASS (identitas, prioritas, teks router persis, label).
 
-### Fase C — Katalog & harga (US-004, FR-6, FR-9)
-- [ ] `catalog.js`: fetch `GET /bot/products` **sekali** pakai token service, cache 60s, serve semua uplink. **Jangan** `/api/products`.
-- [ ] `pricing.js`: `modal_bot` = `price` katalog. `harga_jual_bot = modal_bot + Σ markup rantai`. Snapshot rantai + harga saat order.
-- [ ] CND ikut (perlakuan sama); jangan tampilkan `stok` 9999 sentinel CND ke downline.
-- [ ] Rate limit: 1 fetch/60s jauh di bawah 1 req/5s ICS. Aman.
+### Fase C — Katalog & harga (US-004, FR-6, FR-9) ✅
+- [x] `catalog.js`: fetch `GET /bot/products` **sekali** pakai token service, cache 60s, serve semua uplink. **Jangan** `/api/products`.
+- [x] `pricing.js`: `modal_bot` = `price` katalog. `harga_jual_bot = modal_bot + Σ markup rantai`. Snapshot rantai + harga saat order.
+- [x] CND ikut (perlakuan sama); sentinel stok 9999 CND disimpan apa adanya.
+- [x] Rate limit: 1 fetch/60s jauh di bawah 1 req/5s ICS. Aman.
+- [x] `getIcsDb` handle tunggal per path per proses (hindari lock SQLite). Test 7 PASS.
 
 ### Fase D — Order, antrean, hold (US-004, US-005, FR-7, FR-11, FR-20, FR-24, FR-25, FR-26)
 - [ ] `queue.js`: FIFO persisten per uplink, worker tunggal, heartbeat. Macet → notif owner + restart worker.

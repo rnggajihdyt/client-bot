@@ -39,6 +39,22 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- Katalog Bot Pusat: harga = price /bot/products (= modal_bot, bukan harga
+-- retail tenant). Global & identik untuk semua uplink, jadi satu tarikan.
+CREATE TABLE IF NOT EXISTS bot_katalog (
+  kode TEXT PRIMARY KEY,
+  nama TEXT NOT NULL DEFAULT '',
+  harga_modal INTEGER NOT NULL DEFAULT 0,
+  kategori TEXT NOT NULL DEFAULT '',
+  status_supplier TEXT NOT NULL DEFAULT 'available',
+  stok INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_katalog_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `
 
 const STATE_TTL_MS = 10 * 60 * 1000
@@ -49,6 +65,15 @@ export function openIcsDb(path) {
   raw.exec(SCHEMA)
 
   const db = { raw, path, close: () => raw.close() }
+
+  db.isOpen = () => {
+    try {
+      raw.prepare('SELECT 1').get()
+      return true
+    } catch {
+      return false
+    }
+  }
 
   db.tx = (fn) => {
     raw.exec('BEGIN IMMEDIATE')
@@ -67,6 +92,56 @@ export function openIcsDb(path) {
     raw
       .prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
       .run(key, String(value))
+
+  // ---- katalog global Bot Pusat (harga = modal_bot dari /bot/products) ----
+  db.upsertBotKatalog = ({ kode, nama, hargaModal, kategori, status, stok }) =>
+    raw
+      .prepare(
+        `INSERT INTO bot_katalog (kode, nama, harga_modal, kategori, status_supplier, stok, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(kode) DO UPDATE SET
+           nama = excluded.nama,
+           harga_modal = excluded.harga_modal,
+           kategori = excluded.kategori,
+           status_supplier = excluded.status_supplier,
+           stok = excluded.stok,
+           updated_at = excluded.updated_at`
+      )
+      .run(kode, nama, hargaModal, kategori, status, stok, new Date().toISOString())
+
+  db.listBotKatalog = (q = '') => {
+    const like = `%${String(q).trim().toUpperCase()}%`
+    return q
+      ? raw
+          .prepare(`SELECT * FROM bot_katalog WHERE UPPER(kode) LIKE ? OR UPPER(kategori) LIKE ? ORDER BY kategori, kode`)
+          .all(like, like)
+      : raw.prepare(`SELECT * FROM bot_katalog ORDER BY kategori, kode`).all()
+  }
+  db.getBotKatalog = (kode) =>
+    raw.prepare(`SELECT * FROM bot_katalog WHERE UPPER(kode) = UPPER(?)`).get(kode)
+  db.botKatalogSyncedAt = () =>
+    Number(raw.prepare(`SELECT value FROM bot_katalog_meta WHERE key = 'synced_at'`).get()?.value || 0)
+  db.setBotKatalogSyncedAt = (at) =>
+    raw
+      .prepare(
+        `INSERT INTO bot_katalog_meta (key, value) VALUES ('synced_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run(String(at))
+
+  // Produk yang hilang dari ICS ditandai 'removed' agar stok 0 tidak tampil
+  // sebagai produk aktif. Baris tetap ada untuk riwayat transaksi.
+  db.markBotKatalogRemoved = (activeCodes) => {
+    const upd = raw.prepare(
+      `UPDATE bot_katalog SET status_supplier = 'removed', stok = 0, updated_at = ? WHERE kode = ? AND status_supplier <> 'removed'`
+    )
+    const now = new Date().toISOString()
+    let n = 0
+    for (const r of raw.prepare(`SELECT kode FROM bot_katalog`).all()) {
+      if (!activeCodes.has(r.kode)) n += upd.run(now, r.kode).changes
+    }
+    return n
+  }
 
   // ---- OAuth state: sekali pakai, TTL 10 menit ----
   db.createState = (pinHash, ttlMs = STATE_TTL_MS) => {
@@ -160,5 +235,17 @@ export function openIcsDb(path) {
     })
   }
 
+  return db
+}
+
+// Satu handle per path per proses. OAuth, router, dan katalog berbagi handle
+// yang sama supaya tidak ada dua koneksi menulis file SQLite bersamaan.
+const handles = new Map()
+
+export function getIcsDb(path) {
+  const h = handles.get(path)
+  if (h?.isOpen?.()) return h
+  const db = openIcsDb(path)
+  handles.set(path, db)
   return db
 }

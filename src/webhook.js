@@ -8,7 +8,7 @@ import { config, sessionPath } from './config.js'
 import { expireTickets } from './commands/deposit.js'
 import { formatRupiah } from './money.js'
 import { toJid } from './utils.js'
-import { openIcsDb } from './icsuser/db.js'
+import { getIcsDb } from './icsuser/db.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
 
 // One random token per session, minted on first use and stable afterwards.
@@ -87,7 +87,7 @@ function notifyBuyer(logger, sessionId, result) {
 }
 
 export function startWebhookServer(logger) {
-  const icsDb = openIcsDb(config.icsUsersPath)
+  const icsDb = getIcsDb(config.icsUsersPath)
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost')
     // OAuth (kubu pengguna ICS) berbagi port/domain publik ini.
