@@ -14,6 +14,7 @@ import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } fr
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
 import { expireWithdraws } from './icsuser/withdraw.js'
+import { confirmDeposit, reconcileDeposits } from './icsuser/deposit.js'
 
 // One random token per session, minted on first use and stable afterwards.
 export function webhookToken(db) {
@@ -116,6 +117,67 @@ function pusatSessionId() {
   return config.sessionId
 }
 
+// Deposit webhook (US-009/FR-14): TANPA HMAC, cukup `X-Global-Secret`. Event
+// `deposit.success`/`deposit.failed`; id pembayaran = ref_id_custom/refid.
+function globalSecret() {
+  return process.env.BOT_WEBHOOK_SECRET || process.env.GLOBAL_SECRET_HEADER || ''
+}
+
+export function verifyGlobalSecret(provided) {
+  const secret = globalSecret()
+  if (!secret || !provided) return false
+  const a = Buffer.from(String(provided))
+  const b = Buffer.from(secret)
+  if (a.length !== b.length) return false
+  try {
+    return timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
+}
+
+// Deteksi payload deposit (event diawali 'deposit.'). Order webhook tak punya
+// field `event` bernilai deposit.*, jadi tak bentrok.
+export function isDepositEvent(payload) {
+  return typeof payload?.event === 'string' && payload.event.startsWith('deposit.')
+}
+
+export function handleBotDepositWebhook(logger, { raw, secret }) {
+  if (!verifyGlobalSecret(secret)) throw new Error('secret deposit tidak valid')
+  let payload
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    throw new Error('body bukan JSON')
+  }
+  if (!isDepositEvent(payload)) return null
+  const ref = payload.ref_id_custom || payload.refid || payload.ref_id
+  if (!ref) throw new Error('refid deposit wajib ada')
+  const status = payload.status === 'SUCCESS' || payload.event === 'deposit.success' ? 'success' : 'failed'
+  const db = openDb(sessionPath(pusatSessionId()))
+  try {
+    const r = confirmDeposit(db, { refid: ref, amount: payload.amount, status })
+    if (r.ok && !r.duplicate) notifyDeposit(logger, db, r)
+    return r
+  } finally {
+    db.close()
+  }
+}
+
+function notifyDeposit(logger, db, r) {
+  const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
+  if (!client) return
+  const a = r.ticket ? db.findAgenById(r.ticket.agen_id) : null
+  if (a?.nohp) client.message.send(toJid(a.nohp), `Deposit masuk ${formatRupiah(r.credit)}, saldo Anda bertambah.`).catch(() => {})
+  const icsDb = getIcsDb(config.icsUsersPath)
+  const u = icsDb.findByIcsUserId?.(r.ticket?.ics_user_id)
+  if (u?.wa_nohp) {
+    client.message
+      .send(toJid(u.wa_nohp), `Deposit ${r.ticket.refid} masuk ${formatRupiah(r.credit)}. Saldo bot mitra ${a?.kode ?? ''} bertambah.`)
+      .catch(() => {})
+  }
+}
+
 export function handleBotWebhook(logger, { raw, signature }) {
   if (!verifyBotSignature(raw, signature)) throw new Error('signature bot tidak valid')
   let payload
@@ -182,14 +244,24 @@ export function startWebhookServer(logger) {
       })
       return
     }
-    // Pusat ICS memanggil BOT_WEBHOOK_URL (default /bot/webhook) dengan
-    // X-Signature HMAC. Tanpa signature valid ditolak.
+    // Pusat ICS memanggil BOT_WEBHOOK_URL (default /bot/webhook). Order:
+    // X-Signature HMAC. Deposit: cukup X-Global-Secret (tanpa HMAC, PRD #2.6).
     if (req.method === 'POST' && url.pathname === '/bot/webhook') {
       let body = ''
       req.on('data', (c) => (body += c))
       req.on('end', () => {
         try {
-          handleBotWebhook(logger, { raw: body, signature: req.headers['x-signature'] })
+          let payload
+          try {
+            payload = JSON.parse(body)
+          } catch {
+            throw new Error('body bukan JSON')
+          }
+          if (isDepositEvent(payload)) {
+            handleBotDepositWebhook(logger, { raw: body, secret: req.headers['x-global-secret'] })
+          } else {
+            handleBotWebhook(logger, { raw: body, signature: req.headers['x-signature'] })
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"success":true}')
         } catch (err) {
           logger.warn({ err: err?.message }, 'bot webhook rejected')
@@ -319,6 +391,14 @@ export async function pollBotPusat(logger) {
           .catch(() => {})
       }
     }
+    // 5) rekonsiliasi deposit pending (webhook deposit terlewat)
+    const depDone = await reconcileDeposits(db, icsDb, {
+      tokenFor: (uid) => {
+        const u = icsDb.findByIcsUserId(uid)
+        return u?.token_ref ? decryptToken(u.token_ref) : ''
+      },
+    })
+    for (const r of depDone) notifyDeposit(logger, db, r)
   } catch (err) {
     logger.warn({ err: err?.message }, 'bot pusat poll error')
   } finally {

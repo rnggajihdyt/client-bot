@@ -1,0 +1,59 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(tmpdir(), 'icsuser-faseG-'))
+process.env.SESSION_DIR = join(dir, 'sessions')
+process.env.ICS_USERS_PATH = join(dir, 'ics_users.sqlite')
+
+const { openDb } = await import('../src/db.js')
+const { ensureBotSchema } = await import('../src/icsuser/ledger.js')
+const { confirmDeposit } = await import('../src/icsuser/deposit.js')
+
+const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
+ensureBotSchema(db)
+const d1 = db.createAgen({ nama: 'D1', kota: '', nohp: '0811', seniorId: null, markup: 0, pin: '1234' })
+
+function seedTicket(refid, transfer, agenId = d1.id) {
+  db.raw
+    .prepare(
+      `INSERT INTO deposit_ticket (refid, ics_user_id, agen_id, base_amount, transfer_amount, method, status, created_at, expires_at)
+       VALUES (?, 'U1', ?, ?, ?, 'bca', 'pending', ?, '')`
+    )
+    .run(refid, agenId, transfer, transfer, new Date().toISOString())
+}
+
+test('konfirmasi sukses kredit penuh + mutasi', () => {
+  seedTicket('DEP-A', 10000)
+  const r = confirmDeposit(db, { refid: 'DEP-A', amount: 10000, status: 'success' })
+  assert.ok(r.ok)
+  assert.equal(r.duplicate, false)
+  assert.equal(db.findAgenById(d1.id).saldo, 10000)
+})
+
+test('konfirmasi idempoten: refid sama tidak dobel kredit', () => {
+  seedTicket('DEP-B', 5000)
+  const r1 = confirmDeposit(db, { refid: 'DEP-B', amount: 5000, status: 'success' })
+  assert.equal(r1.ok, true)
+  const r2 = confirmDeposit(db, { refid: 'DEP-B', amount: 5000, status: 'success' })
+  assert.equal(r2.duplicate, true)
+  assert.equal(db.findAgenById(d1.id).saldo, 15000) // 10000 + 5000
+})
+
+test('konfirmasi gagal tidak menambah saldo', () => {
+  seedTicket('DEP-C', 7000)
+  const before = db.findAgenById(d1.id).saldo
+  const r = confirmDeposit(db, { refid: 'DEP-C', amount: 7000, status: 'failed' })
+  assert.equal(r.ok, true)
+  assert.equal(r.credit, 0)
+  assert.equal(db.findAgenById(d1.id).saldo, before)
+  const row = db.raw.prepare(`SELECT status FROM deposit_ticket WHERE refid = 'DEP-C'`).get()
+  assert.equal(row.status, 'failed')
+})
+
+test('refid tak dikenal ditolak', () => {
+  const r = confirmDeposit(db, { refid: 'NOPE', amount: 1, status: 'success' })
+  assert.equal(r.ok, false)
+})

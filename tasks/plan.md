@@ -144,11 +144,11 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [x] Lupa PIN → ulang OAuth; tanpa lock.
 
 ### Fase G — Deposit (US-009, FR-14)
-- [ ] `deposit.js` POST `/bot/deposit` (atas nama uplink) + `/bot/deposit/methods`.
-- [ ] Tiket tujuan rekening global owner (`bca_account_no`, owner=admin ICS) — tanpa field baru.
-- [ ] Konfirmasi → tambah saldo bot downline. Idempoten `deposit_seen` + rekonsiliasi berkala (bukan atomik).
-- [ ] Webhook deposit **tanpa HMAC** → validasi `X-Global-Secret` saja.
-- [ ] Notif ke downline + uplink.
+- [x] `deposit.js` POST `/bot/deposit` (atas nama uplink) + `/bot/deposit/methods`.
+- [x] Tiket tujuan rekening global owner (`bca_account_no`, owner=admin ICS) — tanpa field baru.
+- [x] Konfirmasi → tambah saldo bot downline. Idempoten `deposit_seen` + rekonsiliasi berkala (bukan atomik).
+- [x] Webhook deposit **tanpa HMAC** → validasi `X-Global-Secret` saja.
+- [x] Notif ke downline + uplink.
 
 ### Fase H — Laporan (US-010, FR-16)
 - [ ] `report.js` `LAPICS[HARI|BULAN|YYYY-MM-DD|DD-MM-YYYY]` → chat owner.

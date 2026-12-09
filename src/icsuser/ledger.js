@@ -89,6 +89,28 @@ CREATE TABLE IF NOT EXISTS tarik_hold (
 );
 CREATE INDEX IF NOT EXISTS idx_tarik_hold_uplink ON tarik_hold(ics_user_id, status);
 CREATE INDEX IF NOT EXISTS idx_tarik_hold_status ON tarik_hold(status);
+
+-- Deposit downline atas nama uplink. Tiket = ajuan yang kita kirim ke ICS;
+-- deposit_seen = id pembayaran yang sudah diproses (idempoten, FR-14).
+CREATE TABLE IF NOT EXISTS deposit_ticket (
+  refid TEXT PRIMARY KEY,
+  ics_user_id TEXT NOT NULL,
+  agen_id INTEGER NOT NULL,
+  base_amount INTEGER NOT NULL,
+  transfer_amount INTEGER NOT NULL,
+  method TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deposit_seen (
+  refid TEXT PRIMARY KEY,
+  ics_user_id TEXT NOT NULL,
+  agen_id INTEGER NOT NULL,
+  amount INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  handled_at TEXT NOT NULL
+);
 `
 
 // Idempoten per handle db. Dipanggil fungsi ledger/queue mana pun.

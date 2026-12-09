@@ -1,0 +1,107 @@
+// Deposit downline atas nama uplink (US-009/FR-14). Dua sistem (ICS + SQLite bot)
+// tidak bisa atomik → idempoten per id pembayaran (`deposit_seen`) + rekonsiliasi
+// berkala. Uang masuk ke rekening owner, saldo ICS U bertambah, bot menambah saldo
+// bot downline (alokasi). Transfer ke ICS selalu full (termasuk kode unik).
+import { randomBytes } from 'node:crypto'
+import { config } from '../config.js'
+import { ics } from '../ics.js'
+import { ensureBotSchema } from './ledger.js'
+
+export function newDepositRefid() {
+  const t = Date.now().toString(36).toUpperCase()
+  const r = randomBytes(6).toString('hex').toUpperCase()
+  return `DEP-${t}-${r}`
+}
+
+export function listDepositMethods(token) {
+  return ics.bot.depositMethods(config.icsBaseUrl, token)
+}
+
+// Buat tiket deposit atas nama uplink. `method` dari /bot/deposit/methods.
+export async function createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method }) {
+  ensureBotSchema(db)
+  const refid = newDepositRefid()
+  const res = await ics.bot.createDeposit(config.icsBaseUrl, token, {
+    method,
+    amount,
+    ref_id_custom: refid,
+    order_source: 'bot',
+  })
+  const d = res?.data ?? {}
+  const transfer = Number(d.amount ?? amount) || amount
+  db.raw
+    .prepare(
+      `INSERT INTO deposit_ticket (refid, ics_user_id, agen_id, base_amount, transfer_amount, method, status, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    )
+    .run(
+      refid,
+      String(uplink.ics_user_id),
+      agenId,
+      Number(d.base_amount ?? amount) || amount,
+      transfer,
+      String(d.bank_code || method),
+      new Date().toISOString(),
+      d.expires_at ? String(d.expires_at) : ''
+    )
+  return { refid, ...d, amount: transfer }
+}
+
+// Konfirmasi pembayaran (dari webhook atau rekonsiliasi). Idempoten per refid:
+// baris `deposit_seen` pertama mengkredit, sisanya diabaikan.
+export function confirmDeposit(db, { refid, amount, status, now = () => Date.now() }) {
+  ensureBotSchema(db)
+  const info = db.raw.prepare(`SELECT * FROM deposit_ticket WHERE refid = ?`).get(String(refid))
+  if (!info) return { ok: false, reason: 'tiket tidak dikenal' }
+  const seen = db.raw.prepare(`SELECT 1 FROM deposit_seen WHERE refid = ?`).get(String(refid))
+  if (seen) return { ok: true, duplicate: true, ticket: info }
+
+  return db.tx(() => {
+    // Re-cek di dalam tx (balapan webhook vs rekonsiliasi).
+    if (db.raw.prepare(`SELECT 1 FROM deposit_seen WHERE refid = ?`).get(String(refid))) {
+      return { ok: true, duplicate: true, ticket: info }
+    }
+    const sukses = status === 'success' || status === 'SUCCESS'
+    // Kredit penuh (termasuk kode unik) — ICS juga mengkredit penuh ke saldo U.
+    const credit = sukses ? Number(info.transfer_amount) || 0 : 0
+    db.raw
+      .prepare(`INSERT INTO deposit_seen (refid, ics_user_id, agen_id, amount, status, handled_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(String(refid), String(info.ics_user_id), info.agen_id, credit, sukses ? 'success' : 'failed', new Date(now()).toISOString())
+    if (sukses && credit > 0) {
+      const a = db.findAgenById(info.agen_id)
+      if (a) {
+        const saldoAkhir = a.saldo + credit
+        db.addSaldo(a.id, credit)
+        db.addMutasi(a.id, 'kredit', credit, saldoAkhir, `Deposit ${refid}`)
+      }
+    }
+    db.raw.prepare(`UPDATE deposit_ticket SET status = ? WHERE refid = ?`).run(sukses ? 'success' : 'failed', String(refid))
+    return { ok: true, duplicate: false, ticket: info, credit }
+  })
+}
+
+// Rekonsiliasi: cek tiket pending ke ICS (webhook terlewat). Dipanggil poller.
+// `tokenFor(uplinkId)` mengembalikan JWT uplink. Mengembalikan daftar hasil konfirmasi.
+export async function reconcileDeposits(db, icsDb, { tokenFor, now = () => Date.now(), maxAgeMs = 60_000 } = {}) {
+  ensureBotSchema(db)
+  const cutoff = new Date(now() - maxAgeMs).toISOString()
+  const pending = db.raw
+    .prepare(`SELECT * FROM deposit_ticket WHERE status = 'pending' AND created_at <= ? ORDER BY id LIMIT 20`)
+    .all(cutoff)
+  const done = []
+  for (const t of pending) {
+    const token = tokenFor ? tokenFor(t.ics_user_id) : ''
+    if (!token) continue
+    try {
+      const res = await ics.bot.depositStatus(config.icsBaseUrl, token, t.refid)
+      const d = res?.data ?? {}
+      const s = d.status
+      if (s !== 'success' && s !== 'failed') continue
+      const r = confirmDeposit(db, { refid: t.refid, amount: d.amount, status: s })
+      if (r.ok && !r.duplicate) done.push(r)
+    } catch {
+      // biarkan pending, coba lagi siklus berikutnya
+    }
+  }
+  return done
+}

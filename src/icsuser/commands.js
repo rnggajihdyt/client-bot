@@ -26,6 +26,7 @@ import {
 } from './ledger.js'
 import { wdSettings, requestWithdraw, rekeningOrLast } from './withdraw.js'
 import { placeBotOrder } from './order.js'
+import { createBotDeposit, listDepositMethods } from './deposit.js'
 import { pusatReplyText } from './notify.js'
 
 const PIN_SALAH = 'PIN salah'
@@ -582,6 +583,74 @@ async function cmdTnoHno(ctx, action) {
   await client.message.send(jid, pusatReply(`Nomor ${displayNohp(nohp)} dihapus.`))
 }
 
+// ================= DEPO (deposit downline atas nama uplink) =================
+// DEPO → daftar metode; DEPO.NOMINAL.METODE → buat tiket atas nama uplink.
+// Uang masuk rekening owner, saldo ICS U + saldo bot downline bertambah.
+async function cmdDepo(ctx) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+
+  // Uplink pemilik akun ICS + token.
+  let uplink
+  if (pusatIdentity.kind === 'uplink') {
+    uplink = pusatIdentity.user
+  } else {
+    uplink = icsDb.findByIcsUserId(findUplinkIdByAgen(db, pusatIdentity.agen.id))
+  }
+  const token = uplink?.token_ref ? decryptToken(uplink.token_ref) : ''
+  if (!token) {
+    await client.message.send(jid, pusatReply('Hubungi owner ICS'))
+    return
+  }
+
+  if (!args.length) {
+    try {
+      const res = await listDepositMethods(token)
+      const methods = res?.data ?? []
+      const lines = methods.map((m) => `• ${m.code} — ${m.name}${m.type === 'BANK' ? ` (${m.bank_name || ''})` : ''}`)
+      await client.message.send(
+        jid,
+        pusatReply(`*Metode deposit:*\n${lines.join('\n')}\n\nBuat tiket: DEPO.NOMINAL.METODE`)
+      )
+    } catch (err) {
+      await client.message.send(jid, pusatReply(`Gagal ambil metode deposit: ${err.message}`))
+    }
+    return
+  }
+
+  const amount = parseNumber(args[0])
+  const method = String(args[1] ?? '').toLowerCase()
+  if (!Number.isInteger(amount) || amount < 1000) {
+    await client.message.send(jid, pusatReply('Nominal deposit minimal 1.000'))
+    return
+  }
+  if (!method) {
+    await client.message.send(jid, pusatReply('Gunakan format: DEPO.NOMINAL.METODE'))
+    return
+  }
+  // Downline pemilik saldo yang dikredit; uplink sendiri tidak punya saldo bot.
+  if (pusatIdentity.kind !== 'downline') {
+    await client.message.send(jid, pusatReply('Deposit downline diajukan oleh downline. Uplink tidak punya saldo bot.'))
+    return
+  }
+  const agenId = pusatIdentity.agen.id
+  try {
+    const d = await createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method })
+    const lines = [
+      `Tiket deposit ${d.refid}`,
+      `Status: menunggu transfer`,
+      `Nominal: ${formatRupiah(d.amount)}${d.unique_code ? ` (kode unik ${d.unique_code})` : ''}`,
+      d.account_no ? `Rekening: ${d.bank_code || ''} ${d.account_no}` : '',
+      d.account_name ? `A.N ${d.account_name}` : '',
+      d.expires_at ? `Berlaku s/d ${d.expires_at}` : '',
+      'Transfer PERSIS sesuai nominal. Saldo bertambah otomatis setelah pembayaran terkonfirmasi.',
+    ].filter(Boolean)
+    await client.message.send(jid, pusatReply(lines.join('\n')))
+  } catch (err) {
+    await client.message.send(jid, pusatReply(`Gagal buat tiket deposit: ${err.message}`))
+  }
+}
+
 // ================= dispatch =================
 const HANDLERS = {
   daftar: cmdDaftar,
@@ -598,6 +667,7 @@ const HANDLERS = {
   tarik: cmdTarik,
   tno: (ctx) => cmdTnoHno(ctx, 'TNO'),
   hno: (ctx) => cmdTnoHno(ctx, 'HNO'),
+  depo: cmdDepo,
 }
 
 export function isPusatCommand(cmd) {
