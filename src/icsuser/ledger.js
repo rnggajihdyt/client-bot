@@ -61,6 +61,34 @@ CREATE TABLE IF NOT EXISTS uplink_root (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_uplink_root_agen ON uplink_root(agen_id);
+
+-- Rekening tujuan tarik: satu per uplink, boleh diganti tiap ajuan.
+CREATE TABLE IF NOT EXISTS uplink_rekening (
+  ics_user_id TEXT PRIMARY KEY,
+  bank TEXT NOT NULL DEFAULT '',
+  norek TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Ajuan tarik profit uplink. Status pending = hold: profit tersedia =
+-- profitTotal - SUM(nominal WHERE status='pending'). Fee/expires dibekukan saat
+-- dibuat agar perubahan setting owner tidak memengaruhi ajuan lama.
+CREATE TABLE IF NOT EXISTS tarik_hold (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id_tarik TEXT UNIQUE NOT NULL,
+  ics_user_id TEXT NOT NULL,
+  nominal INTEGER NOT NULL,
+  fee INTEGER NOT NULL DEFAULT 0,
+  net INTEGER NOT NULL DEFAULT 0,
+  bank TEXT NOT NULL DEFAULT '',
+  norek TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  settled_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_tarik_hold_uplink ON tarik_hold(ics_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_tarik_hold_status ON tarik_hold(status);
 `
 
 // Idempoten per handle db. Dipanggil fungsi ledger/queue mana pun.
@@ -115,6 +143,42 @@ export function profitTotal(db, icsUserId) {
   return db.raw
     .prepare(`SELECT COALESCE(SUM(amount), 0) AS s FROM profit_ledger WHERE ics_user_id = ?`)
     .get(String(icsUserId)).s
+}
+
+// ---- tarik profit uplink (hold profit_pending) ----
+// Model (PRD #11.5 / FR-5b): TARIK me-hold nominal; profit tersedia =
+// total profit - SUM pending. KTARIK = turunkan profit (debit ledger) + lepas
+// hold; BTARIK / kedaluwarsa = lepas hold tanpa turunkan profit.
+
+export function pendingTarikTotal(db, icsUserId) {
+  ensureBotSchema(db)
+  return db.raw
+    .prepare(`SELECT COALESCE(SUM(nominal), 0) AS s FROM tarik_hold WHERE ics_user_id = ? AND status = 'pending'`)
+    .get(String(icsUserId)).s
+}
+
+export function profitAvailable(db, icsUserId) {
+  return Math.max(0, profitTotal(db, icsUserId) - pendingTarikTotal(db, icsUserId))
+}
+
+export function getTarik(db, idTarik) {
+  ensureBotSchema(db)
+  return db.raw.prepare(`SELECT * FROM tarik_hold WHERE id_tarik = ?`).get(String(idTarik))
+}
+
+export function listPendingTarik(db, icsUserId) {
+  ensureBotSchema(db)
+  return db.raw
+    .prepare(`SELECT * FROM tarik_hold WHERE ics_user_id = ? AND status = 'pending' ORDER BY id`)
+    .all(String(icsUserId))
+}
+
+// Rekening tujuan terakhir uplink (kosong bila belum pernah tarik).
+export function lastRekening(db, icsUserId) {
+  ensureBotSchema(db)
+  return db.raw
+    .prepare(`SELECT bank, norek FROM uplink_rekening WHERE ics_user_id = ?`)
+    .get(String(icsUserId))
 }
 
 // ---- root rantai per uplink ----

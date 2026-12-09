@@ -10,6 +10,8 @@
 import { hashPin, verifyPin } from '../auth.js'
 import { formatRupiah, parseNumber } from '../money.js'
 import { displayNohp, normalizeNohp, toJid } from '../utils.js'
+import { config } from '../config.js'
+import { ics } from '../ics.js'
 import { ensureFreshBotCatalog } from './catalog.js'
 import { decryptToken } from './tokenStore.js'
 import {
@@ -19,7 +21,10 @@ import {
   availableSaldo,
   activeHoldTotal,
   profitTotal,
+  profitAvailable,
+  listPendingTarik,
 } from './ledger.js'
+import { wdSettings, requestWithdraw, rekeningOrLast } from './withdraw.js'
 import { placeBotOrder } from './order.js'
 import { pusatReplyText } from './notify.js'
 
@@ -34,6 +39,19 @@ function inActive(identity) {
   if (identity.kind === 'uplink-inactive') return false
   if (identity.kind === 'downline-inactive') return false
   return true
+}
+
+// Saldo akun ICS uplink (GET /bot/profile). Gagal ambil → 0 (SAL tetap jalan).
+async function saldoIcs(identity) {
+  const token = identity?.user?.token_ref ? decryptToken(identity.user.token_ref) : ''
+  if (!token) return 0
+  try {
+    const res = await ics.bot.profile(config.icsBaseUrl, token)
+    const d = res?.data ?? res ?? {}
+    return Number(d.balance ?? d.saldo ?? 0) || 0
+  } catch {
+    return 0
+  }
 }
 
 // Cari agen (downline) langsung di bawah `senior` pada sesi pusat.
@@ -345,16 +363,23 @@ async function cmdSal(ctx) {
   const { client, event, db, pusatIdentity, pusatReply } = ctx
   const jid = event.key.remoteJid
   if (pusatIdentity.kind === 'uplink') {
-    // SAL uplink = saldo ICS + profit tersedia (profit − hold pending). Fase F
-    // penuh; di sini tampilkan profit tersedia + akun.
-    const profit = profitTotal(db, pusatIdentity.user.ics_user_id)
+    // SAL uplink = saldo ICS + profit tersedia (profit − hold pending).
+    const uid = pusatIdentity.user.ics_user_id
+    const profit = profitTotal(db, uid)
+    const avail = profitAvailable(db, uid)
+    const pending = listPendingTarik(db, uid)
+    const saldoIcs = await saldoIcs(pusatIdentity)
+    const holdText = pending.length
+      ? `\nTarik pending: ${pending.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}`).join(', ')}`
+      : ''
     await client.message.send(
       jid,
       pusatReply(
-        `Yth. Kak ${pusatIdentity.user.nama || pusatIdentity.user.ics_user_id}\n` +
-          `Akun ICS: ${pusatIdentity.user.ics_user_id}\n` +
-          `Profit tersedia: ${formatRupiah(profit)}\n` +
-          `(cek saldo & ajuan tarik di menu berikutnya)`
+        `Yth. Kak ${pusatIdentity.user.nama || uid}\n` +
+          `Akun ICS: ${uid}\n` +
+          `Saldo ICS: ${formatRupiah(saldoIcs)}\n` +
+          `Profit total: ${formatRupiah(profit)}\n` +
+          `Profit tersedia: ${formatRupiah(avail)}${holdText}`
       )
     )
     return
@@ -434,6 +459,129 @@ async function cmdBeli(ctx) {
   await client.message.send(jid, pusatReply(`${String(kode).toUpperCase()}.${displayNohp(tujuan)} sedang diproses, mohon tunggu.`))
 }
 
+// ================= TARIK (uplink, dari profit) =================
+// TARIK.<nominal>.<NOREK>.<PIN> atau TARIK.<nominal>.<PIN> (rekening terakhir).
+// Nominal di-hold (profit_pending) lalu tiket dikirim ke owner. Owner KTARIK/
+// BTARIK; kedaluwarsa otomatis (wd_expire).
+async function cmdTarik(ctx) {
+  const { client, event, db, pusatIdentity, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+  if (pusatIdentity.kind !== 'uplink') {
+    await client.message.send(jid, pusatReply('Ajuan tarik hanya untuk akun uplink.'))
+    return
+  }
+  const uid = pusatIdentity.user.ics_user_id
+  if (args.length < 2) {
+    await client.message.send(jid, pusatReply('Gunakan format: TARIK.NOMINAL.NOREK.PIN atau TARIK.NOMINAL.PIN'))
+    return
+  }
+  const nominal = parseNumber(args[0])
+  // PIN = arg terakhir; NOREK opsional di antaranya.
+  const pin = args[args.length - 1]
+  if (!verifyPin(pin, pusatIdentity.user?.pin_hash)) {
+    await client.message.send(jid, pusatReply(PIN_SALAH))
+    return
+  }
+  const norekArg = args.length >= 3 ? args[1] : ''
+  const rek = rekeningOrLast(db, uid, norekArg)
+  if (!rek || !rek.norek) {
+    await client.message.send(jid, pusatReply('Belum ada rekening tersimpan. Sertakan nomor rekening: TARIK.NOMINAL.NOREK.PIN'))
+    return
+  }
+  const r = requestWithdraw(db, { icsUserId: uid, nominal, bank: rek.bank || '', norek: rek.norek })
+  if (!r.ok) {
+    await client.message.send(jid, pusatReply(r.error || 'Ajuan tarik gagal'))
+    return
+  }
+  await client.message.send(
+    jid,
+    pusatReply(
+      `Ajuan tarik ${r.idTarik} diterima.\n` +
+        `Nominal: ${formatRupiah(r.nominal)}\n` +
+        `Biaya: ${formatRupiah(r.fee)}\n` +
+        `Diterima: ${formatRupiah(r.net)}\n` +
+        `Rekening: ${r.norek}\n` +
+        `Diproses owner, ajuan kedaluwarsa otomatis bila tak diproses.`
+    )
+  )
+  // Tiket ke owner pusat (nomor OWNERS). Tanpa webhook runtime → tetap tercatat.
+  await notifyOwner(ctx, `TARIK ${r.idTarik}\nUplink: ${uid} (${pusatIdentity.user.nama || '-'})\nNominal: ${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)}\nRek: ${r.norek}\nKonfirmasi: KTARIK.${r.idTarik} / BTARIK.${r.idTarik}`)
+}
+
+// Kirim teks ke semua nomor OWNERS (owner pusat) lewat runtime WA pusat.
+async function notifyOwner(ctx, text) {
+  const client = globalThis.__waRuntime?.clients?.get?.(ctx.sessionId) ?? ctx.client
+  if (!client) return
+  for (const o of config.owners) {
+    try {
+      await client.message.send(toJid(o), text)
+    } catch (err) {
+      ctx.log?.warn?.({ err, owner: o }, 'owner notify failed')
+    }
+  }
+}
+
+// ================= TNO / HNO (nomor paralel, wajib PIN) =================
+// Uplink → ics_user_nomor; downline → agen_nomor. Satu akun per nomor lintas
+// kedua tabel. Nomor utama tak bisa diganti/dihapus dari bot.
+async function cmdTnoHno(ctx, action) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+  if (args.length < 2) {
+    await client.message.send(jid, pusatReply(`Gunakan format: ${action}.NOHP.PIN`))
+    return
+  }
+  const nohp = normalizeNohp(args[0])
+  const pin = args[1]
+  if (!nohp) {
+    await client.message.send(jid, pusatReply('Nomor tidak valid'))
+    return
+  }
+  const isUplink = pusatIdentity.kind === 'uplink'
+  const owner_ = isUplink ? pusatIdentity.user : pusatIdentity.agen
+  if (!verifyPin(pin, owner_?.pin_hash)) {
+    await client.message.send(jid, pusatReply(PIN_SALAH))
+    return
+  }
+  const utama = isUplink ? pusatIdentity.user.wa_nohp : pusatIdentity.agen.nohp
+  if (normalizeNohp(utama) === nohp) {
+    await client.message.send(jid, pusatReply('Nomor utama tidak bisa diubah dari bot'))
+    return
+  }
+
+  if (action === 'TNO') {
+    // Satu akun per nomor: tolak bila dipakai uplink lain atau downline mana pun.
+    if (icsDb.findByNohp(nohp) || db.findAgenByNohp(nohp)) {
+      await client.message.send(jid, pusatReply('Nomor sudah terdaftar'))
+      return
+    }
+    if (isUplink) {
+      const r = icsDb.bindNomor(pusatIdentity.user.ics_user_id, nohp)
+      if (!r.ok) {
+        await client.message.send(jid, pusatReply(r.error || 'Nomor tidak bisa ditambahkan'))
+        return
+      }
+    } else {
+      db.addNomor(pusatIdentity.agen.id, nohp)
+    }
+    await client.message.send(jid, pusatReply(`Nomor ${displayNohp(nohp)} ditambahkan ke akun Anda.`))
+    return
+  }
+
+  // HNO: hanya nomor paralel; nomor utama ditolak di atas.
+  if (isUplink) {
+    const r = icsDb.raw.prepare(`DELETE FROM ics_user_nomor WHERE ics_user_id = ? AND nohp = ?`).run(pusatIdentity.user.ics_user_id, nohp)
+    if (!r.changes) {
+      await client.message.send(jid, pusatReply('Nomor paralel tidak ditemukan'))
+      return
+    }
+  } else if (!db.removeNomor(pusatIdentity.agen.id, nohp)) {
+    await client.message.send(jid, pusatReply('Nomor paralel tidak ditemukan'))
+    return
+  }
+  await client.message.send(jid, pusatReply(`Nomor ${displayNohp(nohp)} dihapus.`))
+}
+
 // ================= dispatch =================
 const HANDLERS = {
   daftar: cmdDaftar,
@@ -443,10 +591,13 @@ const HANDLERS = {
   hapus: statusHandler('HAPUS'),
   gpn: cmdGpn,
   ldl: cmdLdl,
-  tukar: cmdTukar,
+  tx: cmdTukar,
   ch: cmdCh,
   sal: cmdSal,
   beli: cmdBeli,
+  tarik: cmdTarik,
+  tno: (ctx) => cmdTnoHno(ctx, 'TNO'),
+  hno: (ctx) => cmdTnoHno(ctx, 'HNO'),
 }
 
 export function isPusatCommand(cmd) {

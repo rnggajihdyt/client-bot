@@ -13,6 +13,7 @@ import { handleOAuthRequest } from './icsuser/oauth.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
+import { expireWithdraws } from './icsuser/withdraw.js'
 
 // One random token per session, minted on first use and stable afterwards.
 export function webhookToken(db) {
@@ -301,6 +302,20 @@ export async function pollBotPusat(logger) {
       if (client && a?.nohp) {
         client.message
           .send(toJid(a.nohp), `${q.produk_kode}.${q.tujuan} dibatalkan, silakan coba lagi nanti.`)
+          .catch(() => {})
+      }
+    }
+    // 4) ajuan tarik pending yang kedaluwarsa: hold dilepas + notif uplink
+    const wdExpired = expireWithdraws(db)
+    for (const w of wdExpired) {
+      const u = icsDb.findByIcsUserId(w.ics_user_id)
+      const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
+      if (client && u?.wa_nohp) {
+        client.message
+          .send(
+            toJid(u.wa_nohp),
+            `Ajuan tarik ${w.id_tarik} Anda dibatalkan karena kedaluwarsa. Profit tersedia kembali. Silakan ajukan ulang.`
+          )
           .catch(() => {})
       }
     }

@@ -7,7 +7,7 @@ import { parsePpob } from './parse.js'
 import { openDb } from './db.js'
 import * as registry from './registry.js'
 import { wipeSessionStore } from './runtime.js'
-import { formatRupiah } from './money.js'
+import { formatRupiah, parseNumber } from './money.js'
 import { parseRange } from './report.js'
 import { icsConfig } from './webhook.js'
 import { apiKeyPrompt, extractApiKey, setupApiKey, sameNumberProblem, sessionReadyText } from './apikey.js'
@@ -18,6 +18,8 @@ import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
 import { handlePusatCommand, isPusatCommand } from './icsuser/commands.js'
+import { settleWithdraw, rejectWithdraw, wdSettings } from './icsuser/withdraw.js'
+import { getTarik } from './icsuser/ledger.js'
 
 const commandPrefix = config.commandPrefix
 const owners = (process.env.OWNERS ?? '')
@@ -44,6 +46,9 @@ const SUPER_COMMANDS = new Set(['sesi', 'sesibuat', 'sesion', 'sesioff', 'sesiha
 
 // Owner-only utility commands: work for OWNERS even without an agen row here.
 const SUPER_ONLY_COMMANDS = new Set(['status', 'sessions', 'cmd', 'env', 'restart'])
+
+// Owner pusat: proses ajuan tarik uplink + setting penarikan (US-007/011).
+const OWNER_PUSAT_CMDS = new Set(['ktarik', 'btarik', 'wd', 'wdlist'])
 
 // A deactivated mitra may still read its own status, the menus and reach admin.
 const ALLOWED_WHEN_INACTIVE = new Set(['sal', 'format', 'format1', 'format2', 'format3', 'format4', 'all', 'menu', 'help', 'cs'])
@@ -213,6 +218,13 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       return
     }
 
+    // Owner pusat: proses ajuan tarik uplink + setting WD. Dipisah dari super
+    // (SESI/LAPTRX) supaya bisa dipakai owner mana pun di sesi pusat.
+    if (isSuper && OWNER_PUSAT_CMDS.has(parsed.cmd)) {
+      await handleOwnerPusat(event, parsed)
+      return
+    }
+
     // Super admin (OWNERS): session management + cross-session reports, whether
     // or not it also happens to be a root admin in this session. Owner-only
     // utilities must not depend on an agen row in *this* session's DB.
@@ -319,7 +331,72 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     }
   }
 
-  // ---- super admin (OWNERS) ----
+  // ---- owner pusat: tarik + setting WD (US-007/011) ----
+  async function handleOwnerPusat(event, parsed) {
+    const jid = event.key.remoteJid
+    const reply = (msg) => safeSend(client, jid, msg, undefined, log)
+    const icsDb = icsUserDb()
+    const uplinkOf = (uid) => icsDb.findByIcsUserId(uid)
+    const args = parsed.args
+
+    if (parsed.cmd === 'ktarik' || parsed.cmd === 'btarik') {
+      const id = args[0]
+      if (!id) return reply(`Gunakan format: ${parsed.cmd.toUpperCase()}.IDTARIK`)
+      const row = getTarik(db, id)
+      if (!row) return reply('Ajuan tarik tidak ditemukan')
+      const r = parsed.cmd === 'ktarik' ? settleWithdraw(db, id) : rejectWithdraw(db, id)
+      if (!r.ok) return reply(r.error || 'Gagal memproses')
+      const u = uplinkOf(row.ics_user_id)
+      await reply(
+        parsed.cmd === 'ktarik'
+          ? `Tarik ${row.id_tarik} diselesaikan. Profit ${formatRupiah(row.nominal)} dipotong, hold dilepas.`
+          : `Tarik ${row.id_tarik} ditolak. Hold dilepas, profit tetap.`
+      )
+      if (u?.wa_nohp) {
+        const text =
+          parsed.cmd === 'ktarik'
+            ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}.`
+            : `Ajuan tarik ${row.id_tarik} Anda ditolak owner. Silakan ajukan ulang.`
+        await safeSend(client, toJid(u.wa_nohp), text, undefined, log)
+      }
+      return
+    }
+
+    if (parsed.cmd === 'wdlist') {
+      const rows = db.raw
+        .prepare(`SELECT * FROM tarik_hold WHERE status = 'pending' ORDER BY id`)
+        .all()
+      if (!rows.length) return reply('Tidak ada ajuan tarik pending')
+      const lines = rows.map(
+        (r) => `• ${r.id_tarik} ${r.ics_user_id} Rp${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)} ${r.norek}`
+      )
+      return reply(`*Ajuan tarik pending:*\n${lines.join('\n')}\n\nKTARIK.ID / BTARIK.ID`)
+    }
+
+    // wd — tampilkan/ubah setting. Format: WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM
+    if (parsed.cmd === 'wd') {
+      const [key, valRaw] = args
+      if (!key) {
+        const s = wdSettings(db)
+        return reply(
+          `*Setting tarik*\n` +
+            `wd_min: Rp${formatRupiah(s.min)}\n` +
+            `wd_fee: Rp${formatRupiah(s.fee)}\n` +
+            `wd_expire: ${s.expireMs / 3_600_000} jam\n\n` +
+            `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL | WD.EXPIRE.JAM`
+        )
+      }
+      const val = parseNumber(valRaw)
+      if (!Number.isFinite(val) || val < 0) return reply('Nilai tidak valid')
+      const map = { min: 'wd_min', fee: 'wd_fee', expire: 'wd_expire' }
+      const setting = map[String(key).toLowerCase()]
+      if (!setting) return reply('Kunci tidak dikenal. Pakai MIN/FEE/EXPIRE')
+      db.setSetting(setting, val)
+      return reply(`Setting ${setting} diubah menjadi ${val}.`)
+    }
+  }
+
+
   async function handleSuper(event, parsed) {
     const jid = event.key.remoteJid
     const reply = (msg, to) => safeSend(client, to ?? jid, msg, undefined, log)

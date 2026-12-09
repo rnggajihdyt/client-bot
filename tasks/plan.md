@@ -137,11 +137,11 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [x] BELI pusat → `placeBotOrder` (dari `ctx.pusatIdentity`, bukan `ctx.mitra`). Uplink/downline. Test Fase E 3 PASS (root mapping, buildAncestors parent-attribution, walk root).
 
 ### Fase F — Saldo, tarik, nomor paralel (US-007, US-008, US-011)
-- [ ] `SAL` uplink = saldo ICS + profit tersedia (profit − `tarik.pending`); `SAL` downline = saldo + komisi.
-- [ ] `withdraw.js`: `TARIK.<nominal>.<NOREK>.<PIN>` / `TARIK.<nominal>.<PIN>` → hold `profit_pending` → tiket owner → `KTARIK` (turunkan profit + lepas hold) / `BTARIK.<id>` (lepas tanpa turun) / kedaluwarsa `wd_expire` (default 24 jam, auto-batal).
-- [ ] `wd_min`/`wd_fee` di `settings`; di bawah minimum ditolak; biaya dipotong, bersih tampil.
-- [ ] `TNO.NOHP.PIN`/`HNO.NOHP.PIN` tanpa batas; satu akun ICS per nomor; nomor utama tak bisa diganti dari bot.
-- [ ] Lupa PIN → ulang OAuth; tanpa lock.
+- [x] `SAL` uplink = saldo ICS + profit tersedia (profit − `tarik.pending`); `SAL` downline = saldo + komisi.
+- [x] `withdraw.js`: `TARIK.<nominal>.<NOREK>.<PIN>` / `TARIK.<nominal>.<PIN>` → hold `profit_pending` → tiket owner → `KTARIK` (turunkan profit + lepas hold) / `BTARIK.<id>` (lepas tanpa turun) / kedaluwarsa `wd_expire` (default 24 jam, auto-batal).
+- [x] `wd_min`/`wd_fee` di `settings`; di bawah minimum ditolak; biaya dipotong, bersih tampil.
+- [x] `TNO.NOHP.PIN`/`HNO.NOHP.PIN` tanpa batas; satu akun ICS per nomor; nomor utama tak bisa diganti dari bot.
+- [x] Lupa PIN → ulang OAuth; tanpa lock.
 
 ### Fase G — Deposit (US-009, FR-14)
 - [ ] `deposit.js` POST `/bot/deposit` (atas nama uplink) + `/bot/deposit/methods`.
