@@ -1,0 +1,63 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(tmpdir(), 'icsuser-faseH-'))
+process.env.SESSION_DIR = join(dir, 'sessions')
+process.env.ICS_USERS_PATH = join(dir, 'ics_users.sqlite')
+process.env.OWNERS = '08120001'
+
+const { openDb } = await import('../src/db.js')
+const { ensureBotSchema } = await import('../src/icsuser/ledger.js')
+const { rekapBot, teksLapics, lastMonthRange, parseRange } = await import('../src/icsuser/report.js')
+
+const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
+ensureBotSchema(db)
+const d1 = db.createAgen({ nama: 'D1', kota: '', nohp: '0811', seniorId: null, markup: 1000, pin: '1234' })
+
+const iso = (d) => new Date(d).toISOString()
+function seedOrder(refid, { ic = 'U1', agenId = null, harga = 6000, modal = 5000, markup = 1000, status = 'settled', created }) {
+  db.raw
+    .prepare(
+      `INSERT INTO order_queue (refid, ics_user_id, agen_id, produk_kode, tujuan, modal_bot, harga_akhir, markup_amount, chain_snapshot, komisi_snapshot, status, created_at, expires_at, settled_at)
+       VALUES (?, ?, ?, 'X', '0811', ?, ?, ?, '[]', '[]', ?, ?, ?, ?)`
+    )
+    .run(refid, ic, agenId, modal, harga, markup, status, iso(created), iso(created), status === 'settled' ? iso(created) : '')
+}
+
+test('rekapBot: agregasi per uplink + downline', () => {
+  seedOrder('R1', { agenId: d1.id, created: Date.UTC(2026, 10, 5) })
+  seedOrder('R2', { agenId: d1.id, created: Date.UTC(2026, 10, 6) })
+  seedOrder('R3', { agenId: d1.id, status: 'failed', created: Date.UTC(2026, 10, 7) })
+  const { from, to } = { from: '2026-11-01', to: '2026-12-01' }
+  const r = rekapBot(db, { from, to })
+  assert.equal(r.perUplink.length, 1)
+  assert.equal(r.perUplink[0].trx, 3)
+  assert.equal(r.perUplink[0].sukses, 2)
+  assert.equal(r.perUplink[0].gagal, 1)
+  assert.equal(r.perUplink[0].omzet, 18000)
+  assert.equal(r.perUplink[0].markup, 3000)
+  assert.equal(r.perDownline.length, 1)
+  assert.equal(r.perDownline[0].trx, 3)
+})
+
+test('teksLapics: memuat baris akun + downline', () => {
+  const t = teksLapics(db, { from: '2026-11-01', to: '2026-12-01', label: '2026-11' })
+  assert.match(t, /LAPICS 2026-11/)
+  assert.match(t, /Akun U1/)
+  assert.match(t, /D1/)
+})
+
+test('parseRange: LAPICS pakai rentang sama LAP', () => {
+  const r = parseRange('bulan')
+  assert.ok(r.from && r.to)
+})
+
+test('lastMonthRange: bulan lalu', () => {
+  const r = lastMonthRange(new Date(Date.UTC(2026, 11, 1))) // Des 2026
+  assert.equal(r.from, '2026-11-01')
+  assert.equal(r.to, '2026-12-01')
+  assert.equal(r.label, '2026-11')
+})

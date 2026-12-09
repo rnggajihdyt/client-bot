@@ -20,6 +20,7 @@ import { pusatReplyText } from './icsuser/notify.js'
 import { handlePusatCommand, isPusatCommand } from './icsuser/commands.js'
 import { settleWithdraw, rejectWithdraw, wdSettings } from './icsuser/withdraw.js'
 import { getTarik } from './icsuser/ledger.js'
+import { teksLapics } from './icsuser/report.js'
 
 const commandPrefix = config.commandPrefix
 const owners = (process.env.OWNERS ?? '')
@@ -48,7 +49,7 @@ const SUPER_COMMANDS = new Set(['sesi', 'sesibuat', 'sesion', 'sesioff', 'sesiha
 const SUPER_ONLY_COMMANDS = new Set(['status', 'sessions', 'cmd', 'env', 'restart'])
 
 // Owner pusat: proses ajuan tarik uplink + setting penarikan (US-007/011).
-const OWNER_PUSAT_CMDS = new Set(['ktarik', 'btarik', 'wd', 'wdlist'])
+const OWNER_PUSAT_CMDS = new Set(['ktarik', 'btarik', 'wd', 'wdlist', 'lapics'])
 
 // A deactivated mitra may still read its own status, the menus and reach admin.
 const ALLOWED_WHEN_INACTIVE = new Set(['sal', 'format', 'format1', 'format2', 'format3', 'format4', 'all', 'menu', 'help', 'cs'])
@@ -371,6 +372,12 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         (r) => `• ${r.id_tarik} ${r.ics_user_id} Rp${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)} ${r.norek}`
       )
       return reply(`*Ajuan tarik pending:*\n${lines.join('\n')}\n\nKTARIK.ID / BTARIK.ID`)
+    }
+
+    if (parsed.cmd === 'lapics') {
+      const range = parseRange(args[0])
+      await reply(teksLapics(db, range))
+      return
     }
 
     // wd — tampilkan/ubah setting. Format: WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM

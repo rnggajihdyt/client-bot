@@ -151,9 +151,9 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [x] Notif ke downline + uplink.
 
 ### Fase H — Laporan (US-010, FR-16)
-- [ ] `report.js` `LAPICS[HARI|BULAN|YYYY-MM-DD|DD-MM-YYYY]` → chat owner.
-- [ ] Cron tgl 1 00:00 WIB (bulan lalu).
-- [ ] Rekap per akun ICS + downline: jumlah, omzet, modal_bot, markup, status.
+- [x] `report.js` `LAPICS[HARI|BULAN|YYYY-MM-DD|DD-MM-YYYY]` → chat owner.
+- [x] Cron tgl 1 00:00 WIB (bulan lalu).
+- [x] Rekap per akun ICS + downline: jumlah, omzet, modal_bot, markup, status.
 
 ---
 
