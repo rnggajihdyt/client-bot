@@ -124,3 +124,71 @@ test('checkPin: verify scrypt', async () => {
   assert.ok(checkPin(user, '1234'))
   assert.equal(checkPin(user, '9999'), false)
 })
+
+test('oauth: nomor owner (OWNERS) ditolak sebagai uplink', async () => {
+  const db = openIcsDb(DB)
+  // Stub exchangeCode's fetch: verify mengembalikan identitas nomor owner.
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify({
+        success: true,
+        data: {
+          ics_user_id: 999,
+          name: 'Owner ICS',
+          kodereseller: 'OWNER01',
+          phone: '6285642927473',
+          wl_integration_token: 'header.' + Buffer.from(JSON.stringify({ kodereseller: 'OWNER01' })).toString('base64url') + '.sig',
+        },
+      }),
+  })
+  const prevOwners = process.env.OWNERS
+  process.env.OWNERS = '6285642927473'
+  try {
+    const state = db.createState('scrypt$salt$hash')
+    const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
+    assert.equal(out.ok, false)
+    assert.equal(out.status, 409)
+    assert.match(out.error, /owner/)
+  } finally {
+    globalThis.fetch = origFetch
+    if (prevOwners === undefined) delete process.env.OWNERS
+    else process.env.OWNERS = prevOwners
+    db.close()
+  }
+})
+
+test('oauth: nomor non-owner tetap boleh diikat', async () => {
+  const db = openIcsDb(DB)
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify({
+        success: true,
+        data: {
+          ics_user_id: 777,
+          name: 'Uplink',
+          kodereseller: 'RS777',
+          phone: '628111222333',
+          wl_integration_token: 'header.' + Buffer.from(JSON.stringify({ kodereseller: 'RS777' })).toString('base64url') + '.sig',
+        },
+      }),
+  })
+  const prevOwners = process.env.OWNERS
+  process.env.OWNERS = '6285642927473'
+  try {
+    const state = db.createState('scrypt$salt$hash')
+    const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
+    assert.equal(out.ok, true)
+    assert.equal(out.user.wa_nohp, '08111222333')
+  } finally {
+    globalThis.fetch = origFetch
+    if (prevOwners === undefined) delete process.env.OWNERS
+    else process.env.OWNERS = prevOwners
+    db.close()
+  }
+})

@@ -85,6 +85,17 @@ export async function handleCallback(db, { code, state, clientSecret }) {
     return { ok: false, status: 502, error: 'ICS SSO: data identitas tidak lengkap' }
   }
 
+  // Nomor owner pusat (OWNERS) tidak boleh diikat sebagai uplink: ia penerima
+  // kas, bukan pengguna yang menarik profit. Owner tetap lolos sebagai super
+  // admin di handler (dicek sebelum resolvePusatIdentity).
+  const owners = (process.env.OWNERS ?? '')
+    .split(',')
+    .map((s) => normalizeNohp(s))
+    .filter(Boolean)
+  if (owners.includes(nohp)) {
+    return { ok: false, status: 409, error: 'nomor owner tidak bisa diikat sebagai uplink' }
+  }
+
   // Kode verify lama tidak mengirim kodereseller; fallback baca JWT (payload
   // tidak perlu diverifikasi — token datang langsung dari ICS via HTTPS).
   const kodeReseller =
