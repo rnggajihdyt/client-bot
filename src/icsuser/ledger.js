@@ -51,6 +51,16 @@ CREATE TABLE IF NOT EXISTS profit_ledger (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_profit_ledger_uplink ON profit_ledger(ics_user_id);
+
+-- Root rantai per uplink: satu baris agen (senior_id null) sbg anchor rantai
+-- markup downline. Uplink ICS sendiri tidak punya kolom saldo/komisi; root agen
+-- hanya penambat. ics_user_id ke agen_id.
+CREATE TABLE IF NOT EXISTS uplink_root (
+  ics_user_id TEXT PRIMARY KEY,
+  agen_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uplink_root_agen ON uplink_root(agen_id);
 `
 
 // Idempoten per handle db. Dipanggil fungsi ledger/queue mana pun.
@@ -105,4 +115,43 @@ export function profitTotal(db, icsUserId) {
   return db.raw
     .prepare(`SELECT COALESCE(SUM(amount), 0) AS s FROM profit_ledger WHERE ics_user_id = ?`)
     .get(String(icsUserId)).s
+}
+
+// ---- root rantai per uplink ----
+// Root agen (senior_id null) = penambat rantai markup untuk satu uplink ICS.
+export function getUplinkRoot(db, icsUserId) {
+  ensureBotSchema(db)
+  const row = db.raw.prepare(`SELECT agen_id FROM uplink_root WHERE ics_user_id = ?`).get(String(icsUserId))
+  return row ? db.findAgenById(row.agen_id) : null
+}
+
+// Cari ics_user_id pemilik rantai dari salah satu agen (walk ke root agen).
+export function findUplinkIdByAgen(db, agenId) {
+  ensureBotSchema(db)
+  const chain = db.chain(agenId) // [self..root]
+  const rootAgenId = chain.length ? chain[chain.length - 1].id : agenId
+  const row = db.raw.prepare(`SELECT ics_user_id FROM uplink_root WHERE agen_id = ?`).get(rootAgenId)
+  return row?.ics_user_id ?? null
+}
+
+// Pastikan baris root agen ada untuk uplink; kembalikan { agenId } (baru/lama).
+export function ensureUplinkRoot(db, { icsUserId, nama }) {
+  ensureBotSchema(db)
+  const existing = getUplinkRoot(db, icsUserId)
+  if (existing) return { agenId: existing.id }
+  return db.tx(() => {
+    const root = db.createAgen({
+      nama: String(nama || 'Uplink').slice(0, 40),
+      kota: '',
+      nohp: `uplink-${icsUserId}`,
+      seniorId: null,
+      markup: 0,
+      pin: '1234',
+    })
+    // nohp unik: root per uplink nomor unik; bentrok (akun sama) → bukan.
+    db.raw
+      .prepare(`INSERT INTO uplink_root (ics_user_id, agen_id, created_at) VALUES (?, ?, ?)`)
+      .run(String(icsUserId), root.id, new Date().toISOString())
+    return { agenId: root.id }
+  })
 }

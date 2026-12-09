@@ -27,10 +27,12 @@ const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
 const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
 icsDb.upsertBotKatalog({ kode: 'XDA10', nama: 'Pulsa 10', hargaModal: 5000, kategori: 'XDA', status: 'available', stok: 10 })
 
-// uplink proxy (root, senior_id null) + mid downline + buyer
-const root = db.createAgen({ nama: 'Uplink', kota: '', nohp: '08100', seniorId: null, markup: 1000, pin: '1234' })
-const mid = db.createAgen({ nama: 'Mid', kota: '', nohp: '08111', seniorId: root.id, markup: 500, pin: '1234' })
-const buyer = db.createAgen({ nama: 'Buyer', kota: '', nohp: '08122', seniorId: mid.id, markup: 0, pin: '1234' })
+// uplink proxy (root, senior_id null) + mid downline + buyer.
+// Parent-attribution: markup di node = earning parent-nya (yang mendaftarkan).
+// Buyer.markup → komisi mid. Mid.markup → profit root(uplink). Root.markup tak dipakai.
+const root = db.createAgen({ nama: 'Uplink', kota: '', nohp: '08100', seniorId: null, markup: 0, pin: '1234' })
+const mid = db.createAgen({ nama: 'Mid', kota: '', nohp: '08111', seniorId: root.id, markup: 1000, pin: '1234' })
+const buyer = db.createAgen({ nama: 'Buyer', kota: '', nohp: '08122', seniorId: mid.id, markup: 500, pin: '1234' })
 db.setSaldoKomisi(buyer.id, 10000, 0)
 
 const uplink = { ics_user_id: 'U1', wa_nohp: '08100' }

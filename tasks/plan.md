@@ -128,12 +128,13 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [x] Worker FIFO tunggal (`processQueueOnce`) + poll cadangan + auto-release di tick poller (`pollBotPusat`). Deteksi limit dari pesan ICS (`LIMIT_RE`).
 - [x] Webhook bot `POST /bot/webhook` validasi `X-Signature` HMAC-SHA256 (`BOT_WEBHOOK_SECRET`); tanpa signature valid ditolak. Test 9 PASS.
 
-### Fase E — Downline & markup (US-006)
-- [ ] `commands.js`: `DAFTAR` (agen, tanpa akun ICS), rantai `senior_id` hingga uplink, kedalaman tanpa batas.
-- [ ] `MP/NA/AKTIF/HAPUS/GPN/LDL` seperti tenant.
-- [ ] Markup snapshot seluruh rantai senior saat order. Uplink→profit, downline→komisi.
-- [ ] `TUKAR` komisi→saldo (tanpa PIN). Downline tak bisa tarik rekening.
-- [ ] Downline tak lihat rincian markup / kata "ICS" di `CH/SAL/REK/LAP`.
+### Fase E — Downline & markup (US-006) ✅
+- [x] `commands.js`: dispatch manual (bukan registry global, kubu penyewa tak disentuh). `DAFTAR` dari uplink/downline aktif; uplink pertama kali otomatis membuat **root agen** per uplink (`uplink_root` → agen_id). Kedalaman tanpa batas.
+- [x] `MP/NA/AKTIF/HAPUS/GPN/LDL` bekerja seperti tenant (parent-attribution).
+- [x] Semantik markup **parent-attribution** (PRD #2.1): node N.markup = earning N.senior_id. Uplink→profit (dari markup anak root); downline→komisi (dari markup anak langsungnya). Snapshot rantai saat order. Fix `buildAncestors` di order.js (sebelumnya self-attribution, salah).
+- [x] `TUKAR` komisi→saldo (tanpa PIN). Downline tak bisa tarik rekening.
+- [x] Downline tak lihat rincian markup / kata "ICS" — semua balasan lewat `pusatReply` (`stripSupplierLabel`).
+- [x] BELI pusat → `placeBotOrder` (dari `ctx.pusatIdentity`, bukan `ctx.mitra`). Uplink/downline. Test Fase E 3 PASS (root mapping, buildAncestors parent-attribution, walk root).
 
 ### Fase F — Saldo, tarik, nomor paralel (US-007, US-008, US-011)
 - [ ] `SAL` uplink = saldo ICS + profit tersedia (profit − `tarik.pending`); `SAL` downline = saldo + komisi.

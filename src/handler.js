@@ -17,6 +17,7 @@ import { getIcsDb } from './icsuser/db.js'
 import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
+import { handlePusatCommand, isPusatCommand } from './icsuser/commands.js'
 
 const commandPrefix = config.commandPrefix
 const owners = (process.env.OWNERS ?? '')
@@ -192,6 +193,26 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     const superApiKey = isSuper && extractApiKey(text) && !db.getSetting('ics_apikey')
     if (!parsed) return
 
+    // Rute command kubu pengguna (uplink/downline) lebih dulu, sebelum guard
+    // tenant/super. Command pusat tak didaftarkan ke registry global.
+    if (pusatIdentity && isPusatCommand(parsed.cmd) && !isSuper) {
+      const pctx = {
+        client,
+        event,
+        args: parsed.args,
+        rawText: text,
+        log,
+        sessionId,
+        db,
+        icsDb: icsUserDb(),
+        pusatIdentity,
+        icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
+        pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
+      }
+      await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
+      return
+    }
+
     // Super admin (OWNERS): session management + cross-session reports, whether
     // or not it also happens to be a root admin in this session. Owner-only
     // utilities must not depend on an agen row in *this* session's DB.
@@ -200,7 +221,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       await handleSuper(event, parsed)
       return
     }
-    if (!ownerUtility && !superApiKey && !mitra) {
+    if (!ownerUtility && !superApiKey && !mitra && !pusatIdentity) {
       await handleSuper(event, { cmd: '', args: [] }) // prints the super menu
       return
     }
@@ -265,20 +286,6 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
       // Balasan untuk kubu pengguna: saring label "ICS" kecuali ke uplink.
       pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
-    }
-
-    // ponytail: permukaan command uplink ICS (CH/REK/order/SAL) baru ada di Fase
-    // C/D. Sampai itu, akui ikatan saja agar tidak jatuh ke "Command failed".
-    if (pusatIdentity?.kind === 'uplink') {
-      await safeSend(
-        client,
-        event.key.remoteJid,
-        `Akun ICS *${pusatIdentity.user.nama || pusatIdentity.user.ics_user_id}* terhubung. ` +
-          'Fitur transaksi bot pusat sedang disiapkan.',
-        undefined,
-        log
-      )
-      return
     }
 
     const command = getCommand(parsed.cmd)

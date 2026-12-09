@@ -24,20 +24,26 @@ export function newRefId() {
   return `BOT-${t}-${r}`
 }
 
-// Rantai senior pembeli: self-first (buyer) s/d root. Root (senior_id null)
-// = proxy uplink → markup-nya = profit U. Senior lain = downline → komisi.
+// Rantai senior pembeli: self-first (buyer) s/d root. Markup ber-attribution:
+// node N.markup = earning milik N.senior_id (yang mendaftarkan N). Jadi
+// profit U = markup anak langsung root; komisi senior = markup anak langsungnya.
+// Fungsi ini mengembalikan daftar **earner** (node yang menerima), masing²
+// membawa markup yang ia dapat dari anaknya. Root (senior_id null) = uplink.
 export function buildAncestors(db, buyerAgenId) {
   if (!db || !buyerAgenId) return []
-  const nodes = db.chain(buyerAgenId)
-  if (!nodes.length) return []
-  return nodes
-    .slice(1)
-    .map((a) => ({
-      kode: a.kode,
-      markup: Number(a.markup) || 0,
-      isUplink: a.senior_id == null,
-      agenId: a.id,
-    }))
+  const chain = db.chain(buyerAgenId) // [buyer, ..., root]
+  if (!chain.length) return []
+  const out = []
+  for (let i = 1; i < chain.length; i++) {
+    const earner = chain[i]
+    out.push({
+      kode: earner.kode,
+      markup: Math.max(0, Number(chain[i - 1].markup) || 0),
+      isUplink: earner.senior_id == null,
+      agenId: earner.id,
+    })
+  }
+  return out
 }
 
 function komisiSnapshot(ancestors) {
