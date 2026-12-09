@@ -23,11 +23,13 @@ import {
   profitTotal,
   profitAvailable,
   listPendingTarik,
+  ensureBotSchema,
 } from './ledger.js'
 import { wdSettings, requestWithdraw, rekeningOrLast } from './withdraw.js'
 import { placeBotOrder } from './order.js'
 import { createBotDeposit, listDepositMethods } from './deposit.js'
 import { pusatReplyText } from './notify.js'
+import { parseRange } from '../report.js'
 
 const PIN_SALAH = 'PIN salah'
 const NOT_DOWNLINE = 'Bukan downline Anda'
@@ -369,7 +371,7 @@ async function cmdSal(ctx) {
     const profit = profitTotal(db, uid)
     const avail = profitAvailable(db, uid)
     const pending = listPendingTarik(db, uid)
-    const saldoIcs = await saldoIcs(pusatIdentity)
+    const saldo = await saldoIcs(pusatIdentity)
     const holdText = pending.length
       ? `\nTarik pending: ${pending.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}`).join(', ')}`
       : ''
@@ -378,7 +380,7 @@ async function cmdSal(ctx) {
       pusatReply(
         `Yth. Kak ${pusatIdentity.user.nama || uid}\n` +
           `Akun ICS: ${uid}\n` +
-          `Saldo ICS: ${formatRupiah(saldoIcs)}\n` +
+          `Saldo ICS: ${formatRupiah(saldo)}\n` +
           `Profit total: ${formatRupiah(profit)}\n` +
           `Profit tersedia: ${formatRupiah(avail)}${holdText}`
       )
@@ -396,6 +398,99 @@ async function cmdSal(ctx) {
         `Komisi: ${formatRupiah(mitra.komisi)}`
     )
   )
+}
+
+// ================= LAP (laporan) =================
+// Downline: riwayat transaksi dari mutasi (harga final, tanpa markup). Uplink:
+// rekap order bot + tarik profit. Mengikuti parseRange yang sama dengan LAP tenant.
+async function cmdLap(ctx) {
+  const { client, event, db, pusatIdentity, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+  const { from, to, label } = parseRange(args[0])
+
+  if (pusatIdentity.kind === 'uplink') {
+    const uid = pusatIdentity.user.ics_user_id
+    const rows = db.raw
+      .prepare(
+        `SELECT status, COUNT(*) AS n, SUM(harga_akhir) AS omzet, SUM(markup_amount) AS markup
+           FROM order_queue
+          WHERE ics_user_id = ? AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?
+          GROUP BY status`
+      )
+      .all(uid, from, to)
+    const sukses = rows.find((r) => r.status === 'settled')
+    const gagal = rows.find((r) => r.status === 'failed')
+    if (!sukses && !gagal) {
+      await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
+      return
+    }
+    const line = (r, label2) =>
+      r
+        ? `${label2}: ${r.n} trx, omzet ${formatRupiah(r.omzet || 0)}, profit ${formatRupiah(r.markup || 0)}`
+        : ''
+    await client.message.send(
+      jid,
+      pusatReply(
+        `*Laporan ${label}*\n` +
+          [line(sukses, 'Sukses'), line(gagal, 'Gagal')].filter(Boolean).join('\n')
+      )
+    )
+    return
+  }
+
+  // Downline: mutasi (debit/komisi) sebagai riwayat.
+  const mitra = pusatIdentity.agen
+  const rows = db.raw
+    .prepare(`SELECT * FROM mutasi WHERE agen_id = ? ORDER BY id DESC LIMIT 25`)
+    .all(mitra.id)
+  if (!rows.length) {
+    await client.message.send(jid, pusatReply(`Belum ada mutasi (${label})`))
+    return
+  }
+  const lines = rows.reverse().map((m) => {
+    const d = new Date(m.created_at)
+    const p = (n) => String(n).padStart(2, '0')
+    const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+    const sign = m.tipe.startsWith('debit') ? '-' : ''
+    return `${when} ${sign}${formatRupiah(m.nominal)} ${m.keterangan}`
+  })
+  await client.message.send(jid, pusatReply(lines.join('\n')))
+}
+
+// ================= REK (mutasi) =================
+async function cmdRek(ctx) {
+  const { client, event, db, pusatIdentity, pusatReply } = ctx
+  const jid = event.key.remoteJid
+  if (pusatIdentity.kind === 'uplink') {
+    // Uplink uang = profit; mutasi = profit_ledger + riwayat tarik.
+    const uid = pusatIdentity.user.ics_user_id
+    const profit = db.raw
+      .prepare(`SELECT COALESCE(SUM(amount),0) AS s FROM profit_ledger WHERE ics_user_id = ?`)
+      .get(uid).s
+    const tarik = listPendingTarik(db, uid)
+    const t = tarik.length
+      ? `\nTarik pending: ${tarik.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}`).join(', ')}`
+      : ''
+    await client.message.send(jid, pusatReply(`Total profit ${formatRupiah(profit)}${t}`))
+    return
+  }
+  const mitra = pusatIdentity.agen
+  const rows = db.raw
+    .prepare(`SELECT * FROM mutasi WHERE agen_id = ? ORDER BY id DESC LIMIT 25`)
+    .all(mitra.id)
+  if (!rows.length) {
+    await client.message.send(jid, pusatReply('Belum ada mutasi'))
+    return
+  }
+  const lines = rows.reverse().map((m) => {
+    const d = new Date(m.created_at)
+    const p = (n) => String(n).padStart(2, '0')
+    const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+    const sign = m.tipe.startsWith('debit') ? '-' : ''
+    return `${when} ${sign}${formatRupiah(m.nominal)} ${m.keterangan}`
+  })
+  lines.push(`Saldo akhir ${formatRupiah(mitra.saldo)}`)
+  await client.message.send(jid, pusatReply(lines.join('\n')))
 }
 
 // ================= BELI =================
@@ -663,6 +758,8 @@ const HANDLERS = {
   tx: cmdTukar,
   ch: cmdCh,
   sal: cmdSal,
+  lap: cmdLap,
+  rek: cmdRek,
   beli: cmdBeli,
   tarik: cmdTarik,
   tno: (ctx) => cmdTnoHno(ctx, 'TNO'),

@@ -215,7 +215,12 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
         pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
       }
-      await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
+      try {
+        await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
+      } catch (err) {
+        log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+        await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+      }
       return
     }
 
