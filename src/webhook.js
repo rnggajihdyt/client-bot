@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto'
 import { openDb } from './db.js'
 import { finalize, settledText } from './orders.js'
 import { ics } from './ics.js'
@@ -10,6 +10,9 @@ import { formatRupiah } from './money.js'
 import { toJid } from './utils.js'
 import { getIcsDb } from './icsuser/db.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
+import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
+import { listInFlight } from './icsuser/queue.js'
+import { decryptToken } from './icsuser/tokenStore.js'
 
 // One random token per session, minted on first use and stable afterwards.
 export function webhookToken(db) {
@@ -86,6 +89,86 @@ function notifyBuyer(logger, sessionId, result) {
   )
 }
 
+// ---- Bot Pusat webhook (order_source='bot') ----
+// ICS push {status, refid, ref_id_custom, sn, message, ...} ke BOT_WEBHOOK_URL
+// dengan X-Signature = HMAC-SHA256(body, BOT_WEBHOOK_SECRET). Tanpa HMAC valid
+// ditolak. Settle idempoten per refid; pending/timeout_pending bukan final.
+function botSecret() {
+  return process.env.BOT_WEBHOOK_SECRET || process.env.GLOBAL_SECRET_HEADER || ''
+}
+
+export function verifyBotSignature(raw, signature) {
+  const secret = botSecret()
+  if (!secret || !signature) return false
+  const want = createHmac('sha256', secret).update(raw).digest('hex')
+  const got = String(signature)
+  if (want.length !== got.length) return false
+  try {
+    return timingSafeEqual(Buffer.from(want), Buffer.from(got))
+  } catch {
+    return false
+  }
+}
+
+// Sesi pusat = bootstrap owner (PRD #11.15). Bot menyimpan order di DB sesi ini.
+function pusatSessionId() {
+  return config.sessionId
+}
+
+export function handleBotWebhook(logger, { raw, signature }) {
+  if (!verifyBotSignature(raw, signature)) throw new Error('signature bot tidak valid')
+  let payload
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    throw new Error('body bukan JSON')
+  }
+  const { status, refid, ref_id_custom, ref_id, sn, supplier_trxid, message, note } = payload ?? {}
+  const ref = ref_id_custom || ref_id || refid
+  if (!ref) throw new Error('refid wajib ada')
+  const mapped = status === 'success' ? 'sukses' : status === 'failed' ? 'gagal' : null
+  if (!mapped) return null // pending/timeout_pending: tahan hold, tunggu final
+
+  const db = openDb(sessionPath(pusatSessionId()))
+  try {
+    const r = settleBotOrder(db, ref, {
+      status: mapped,
+      sn: mapped === 'sukses' ? (sn ?? '') : '',
+      reason: mapped === 'gagal' ? (note || message || '') : '',
+      supplierTrxId: supplier_trxid ?? '',
+    })
+    if (r) notifyBotBuyer(logger, db, r)
+    return r
+  } finally {
+    db.close()
+  }
+}
+
+function notifyBotBuyer(logger, db, result) {
+  const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
+  if (!client || !result.buyerNohp) return
+  const text = botSettledText(db, result)
+  client.message.send(toJid(result.buyerNohp), text).catch((err) =>
+    logger.warn({ err: err?.message, refid: result.q.refid }, 'bot buyer notify failed')
+  )
+}
+
+// Teks finalisasi bot pusat, format sama kubu penyewa (formatOrderStatus via
+// settledText tidak dipakai karena baris bot tak punya produk_nama/agen).
+export function botSettledText(db, { q, status, reason }) {
+  const a = q.agen_id ? db.findAgenById(q.agen_id) : null
+  const saldo = a?.saldo ?? 0
+  const at = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  const jam = `${p(at.getHours())}:${p(at.getMinutes())}`
+  const tgl = `${p(at.getDate())}/${p(at.getMonth() + 1)} ${jam}:${p(at.getSeconds())}`
+  if (status === 'sukses') {
+    const snPart = q.sn ? ` SN/Ref: ${q.sn}` : ''
+    return `${q.produk_kode}.${q.tujuan} SUKSES.${snPart} Saldo Anda ${formatRupiah(saldo)} Tanggal ${tgl}`
+  }
+  return `${q.produk_kode}.${q.tujuan} GAGAL. ${reason ? reason : 'Silakan dicoba kembali nanti.'} Sal ${formatRupiah(saldo)} @${jam}`
+}
+
 export function startWebhookServer(logger) {
   const icsDb = getIcsDb(config.icsUsersPath)
   const server = createServer((req, res) => {
@@ -95,6 +178,22 @@ export function startWebhookServer(logger) {
       handleOAuthRequest(icsDb, req, res, logger).catch((err) => {
         logger.warn({ err: err?.message }, 'oauth request error')
         if (!res.headersSent) res.writeHead(500).end()
+      })
+      return
+    }
+    // Pusat ICS memanggil BOT_WEBHOOK_URL (default /bot/webhook) dengan
+    // X-Signature HMAC. Tanpa signature valid ditolak.
+    if (req.method === 'POST' && url.pathname === '/bot/webhook') {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => {
+        try {
+          handleBotWebhook(logger, { raw: body, signature: req.headers['x-signature'] })
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"success":true}')
+        } catch (err) {
+          logger.warn({ err: err?.message }, 'bot webhook rejected')
+          res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false }))
+        }
       })
       return
     }
@@ -159,6 +258,59 @@ export async function pollPending(logger, sessionId, minAgeMs = 10_000) {
   }
 }
 
+// ---- Bot Pusat: worker antrean + poll cadangan + auto-release ----
+// Dipanggil tiap tick. Worker tunggal (tidak paralel), FIFO per uplink. Poll
+// GET /bot/trx/:refid menutup order in_flight bila webhook terlewat.
+export async function pollBotPusat(logger) {
+  const icsDb = getIcsDb(config.icsUsersPath)
+  const db = openDb(sessionPath(pusatSessionId()))
+  try {
+    // 1) antrean: drain queued per uplink
+    await processQueueOnce(db, icsDb, {
+      notify: (r) => {
+        if (r) notifyBotBuyer(logger, db, r)
+      },
+    })
+    // 2) poll cadangan untuk in_flight
+    const inflight = listInFlight(db, 25)
+    for (const q of inflight) {
+      const u = icsDb.findByIcsUserId(q.ics_user_id)
+      const token = u?.token_ref ? decryptToken(u.token_ref) : ''
+      if (!token) continue
+      try {
+        const res = await ics.bot.status(config.icsBaseUrl, token, q.refid)
+        const d = res?.data ?? {}
+        const mapped = d.status === 'success' ? 'sukses' : d.status === 'failed' ? 'gagal' : null
+        if (!mapped) continue
+        const r = settleBotOrder(db, q.refid, {
+          status: mapped,
+          sn: mapped === 'sukses' ? (d.sn ?? '') : '',
+          reason: mapped === 'gagal' ? (d.message ?? d.note ?? '') : '',
+          supplierTrxId: d.supplier_trxid ?? '',
+        })
+        if (r) notifyBotBuyer(logger, db, r)
+      } catch (err) {
+        logger.warn({ err: err?.message, refid: q.refid }, 'bot poll failed')
+      }
+    }
+    // 3) auto-release queued yang lewat batas (in_flight tidak pernah)
+    const expired = autoReleaseQueued(db)
+    for (const q of expired) {
+      const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
+      const a = q.agen_id ? db.findAgenById(q.agen_id) : null
+      if (client && a?.nohp) {
+        client.message
+          .send(toJid(a.nohp), `${q.produk_kode}.${q.tujuan} dibatalkan, silakan coba lagi nanti.`)
+          .catch(() => {})
+      }
+    }
+  } catch (err) {
+    logger.warn({ err: err?.message }, 'bot pusat poll error')
+  } finally {
+    db.close()
+  }
+}
+
 // Tiket deposit yang lewat 12 jam ditutup di sini juga (satu timer untuk semua).
 async function expireTicketsIn(logger, sessionId) {
   const db = openDb(sessionPath(sessionId))
@@ -193,6 +345,7 @@ export function startPoller(logger, sessions, everyMs = POLL_INTERVAL_MS) {
       void pollPending(logger, id)
       void expireTicketsIn(logger, id).catch((err) => logger.warn({ err: err?.message }, 'expire tiket gagal'))
     }
+    void pollBotPusat(logger)
   }, everyMs)
   timer.unref?.()
   return timer

@@ -113,20 +113,20 @@ Downline reuse skema `agen` existing (`saldo`+`komisi`+`senior_id`). Uplink **ta
 - [x] Rate limit: 1 fetch/60s jauh di bawah 1 req/5s ICS. Aman.
 - [x] `getIcsDb` handle tunggal per path per proses (hindari lock SQLite). Test 7 PASS.
 
-### Fase D — Order, antrean, hold (US-004, US-005, FR-7, FR-11, FR-20, FR-24, FR-25, FR-26)
-- [ ] `queue.js`: FIFO persisten per uplink, worker tunggal, heartbeat. Macet → notif owner + restart worker.
-- [ ] `ledger.js` `saldo_hold`: saat `queued` hold saldo bot downline; uplink order tanpa hold.
-- [ ] `order.js` POST `/bot/trx` `{product_code, dest_number, ref_id_custom, markup_amount, order_source:'bot'}`:
-  - `markup_amount = Σ profit rantai` (profit U + profit senior uplink). Komisi downline **tidak** dikirim.
+### Fase D — Order, antrean, hold (US-004, US-005, FR-7, FR-11, FR-20, FR-24, FR-25, FR-26) ✅
+- [x] `queue.js`: FIFO persisten per uplink (tabel `order_queue`), `nextQueued`/`queuedFor`/`listInFlight`, status `queued|in_flight|settled|failed|released`.
+- [x] `ledger.js` `saldo_hold`: saat `queued` hold saldo bot downline; uplink order tanpa hold. `availableSaldo` = saldo − hold aktif. `profit_ledger` untuk profit U.
+- [x] `order.js` POST `/bot/trx` `{product_code, dest_number, ref_id_custom, markup_amount, order_source:'bot'}`:
+  - `markup_amount = Σ profit rantai` (hanya `is_uplink`). Komisi downline **tidak** dikirim.
   - POST 200 pending → `in_flight`, hold tetap, profit/komisi **belum** dicatat.
-  - Final SUKSES (webhook utama / poll `GET /bot/trx/:refid` cadangan) → settle: potong saldo bot, catat profit+komisi sekali, idempoten per ref.
-  - Final GAGAL → ICS refund penuh; hold dilepas; tak ada profit/komisi.
-  - `timeout_pending` → **bukan gagal**, hold tetap, tunggu final.
-  - Alasan gagal → `cleanSupplierReason`.
-- [ ] `refid` unik global + persisten (jangan regenerate setelah restart). Prefix `BOT-<ulid>`.
-- [ ] Guard ICS diteruskan apa adanya (FR-26), jangan dianggap error sistem: anti-duplicate 48 jam, duplicate-pending < 1 menit, anti-loss `harga < harga_supplier`, RDA penuh, stok 0. CND bebas anti-dup.
-- [ ] Auto-release hold `queue_expire` (default 15 mnt) **hanya** `queued`: batalkan order + lepas hold + "silakan coba lagi nanti". `in_flight` tak pernah auto-release.
-- [ ] Saldo tersedia downline = `saldo − hold aktif`.
+  - Final SUKSES (webhook `/bot/webhook` + poll `GET /bot/trx/:refid`) → settle: potong saldo bot, catat profit+komisi sekali, idempoten per ref.
+  - Final GAGAL → hold dilepas; tak ada profit/komisi.
+  - `timeout_pending` → bukan final, hold tetap.
+- [x] `refid` unik global `BOT-<base36>-<hex>`, tak di-generate ulang (tersimpan di baris antrean).
+- [x] Guard ICS (anti-dup, anti-loss, RDA penuh, stok 0) diteruskan lewat `cleanSupplierReason`.
+- [x] Auto-release `queue_expire` (default 15 mnt) **hanya** `queued`: batalkan + lepas hold + "silakan coba lagi nanti". `in_flight` tak pernah.
+- [x] Worker FIFO tunggal (`processQueueOnce`) + poll cadangan + auto-release di tick poller (`pollBotPusat`). Deteksi limit dari pesan ICS (`LIMIT_RE`).
+- [x] Webhook bot `POST /bot/webhook` validasi `X-Signature` HMAC-SHA256 (`BOT_WEBHOOK_SECRET`); tanpa signature valid ditolak. Test 9 PASS.
 
 ### Fase E — Downline & markup (US-006)
 - [ ] `commands.js`: `DAFTAR` (agen, tanpa akun ICS), rantai `senior_id` hingga uplink, kedalaman tanpa batas.
