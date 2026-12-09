@@ -166,11 +166,11 @@ function startPage(error = '') {
   return (
     PAGE_HEAD +
     '<div class="card">' +
-    '<div class="brand"><span class="logo">🤖</span><span>Bot Pusat<span class="sub">Hubungkan WhatsApp</span></span></div>' +
+    '<div class="brand"><span class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M9 14h.01M15 14h.01"/></svg></span><span>Bot Pusat<span class="sub">Hubungkan WhatsApp</span></span></div>' +
     (error ? `<div class="err">${escapeHtml(error)}</div>` : '') +
     '<form method="post" action="/oauth/start">' +
     '<label for="pin">PIN 4–6 digit</label>' +
-    '<input id="pin" name="pin" type="password" inputmode="numeric" pattern="\\d{4,6}" minlength="4" maxlength="6" placeholder="••••" required autofocus>' +
+    '<input id="pin" name="pin" type="password" inputmode="numeric" pattern="\\d{4,6}" minlength="4" maxlength="6" placeholder="4-6 digit" required autofocus>' +
     '<button type="submit">Lanjut ke Dashboard ICS</button>' +
     '</form>' +
     '<div class="note">PIN dipakai untuk tarik saldo &amp; kelola nomor.</div>' +
@@ -242,7 +242,7 @@ export async function handleOAuthRequest(db, req, res, logger) {
     if (out.ok) {
       logger?.info?.({ icsUserId: out.user.ics_user_id }, 'OAuth callback sukses')
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(
-        resultPage('WhatsApp terhubung ✅', 'Berhasil. Silakan kembali ke WhatsApp dan ketik <b>MENU</b>.')
+        resultPage('WhatsApp terhubung', 'Berhasil. Silakan kembali ke WhatsApp dan ketik <b>MENU</b>.')
       )
     } else {
       // token_ref & raw token tidak pernah masuk log — hanya status/pesan.

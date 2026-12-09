@@ -86,7 +86,7 @@ export async function reconcileDeposits(db, icsDb, { tokenFor, now = () => Date.
   ensureBotSchema(db)
   const cutoff = new Date(now() - maxAgeMs).toISOString()
   const pending = db.raw
-    .prepare(`SELECT * FROM deposit_ticket WHERE status = 'pending' AND created_at <= ? ORDER BY id LIMIT 20`)
+    .prepare(`SELECT * FROM deposit_ticket WHERE status = 'pending' AND created_at <= ? ORDER BY created_at LIMIT 20`)
     .all(cutoff)
   const done = []
   for (const t of pending) {
