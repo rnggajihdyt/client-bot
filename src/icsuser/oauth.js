@@ -137,20 +137,49 @@ export function checkPin(user, pin) {
 
 const PAGE_HEAD =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
-  '<style>body{font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f172a;color:#e2e8f0}' +
-  'input{padding:.6rem;font-size:1rem;border-radius:.5rem;border:1px solid #475569;background:#1e293b;color:inherit;width:12rem}' +
-  'button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem;border:0;border-radius:.5rem;background:#059669;color:#fff;cursor:pointer}' +
-  'p{max-width:24rem;text-align:center;color:#94a3b8}</style>'
+  '<style>' +
+  '*{box-sizing:border-box;margin:0;padding:0}' +
+  'body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);color:#e2e8f0;min-height:100vh;display:grid;place-items:center;padding:24px}' +
+  '.card{background:#1e293b;border:1px solid #334155;border-radius:20px;padding:40px 36px;width:100%;max-width:400px;box-shadow:0 24px 60px rgba(0,0,0,.45)}' +
+  '.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;letter-spacing:.5px;margin-bottom:6px}' +
+  '.brand .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#10b981,#059669);display:grid;place-items:center;font-size:20px;flex:none}' +
+  '.brand .sub{font-weight:500;font-size:14px;color:#94a3b8;display:block}' +
+  'p{color:#cbd5e1;font-size:14px;margin:12px 0 24px}' +
+  'label{display:block;font-size:13px;font-weight:600;color:#94a3b8;margin-bottom:8px;letter-spacing:.3px}' +
+  'input{width:100%;padding:14px 16px;font-size:20px;letter-spacing:6px;text-align:center;border-radius:12px;border:1px solid #475569;background:#0f172a;color:#f1f5f9;outline:none;transition:border-color .15s}' +
+  'input:focus{border-color:#10b981}' +
+  'button{width:100%;margin-top:20px;padding:14px;font-size:15px;font-weight:700;border:0;border-radius:12px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;cursor:pointer;transition:filter .15s,transform .05s}' +
+  'button:hover{filter:brightness(1.08)}' +
+  'button:active{transform:translateY(1px)}' +
+  '.err{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);color:#fca5a5;padding:12px 14px;border-radius:12px;font-size:14px;margin-bottom:16px}' +
+  '.ok{text-align:center}' +
+  '.ok h1{font-size:22px;margin-bottom:8px}' +
+  '.ok p{font-size:15px}' +
+  '.note{margin-top:20px;font-size:12px;color:#64748b;text-align:center}' +
+  '</style>'
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+}
 
 function startPage(error = '') {
   return (
     PAGE_HEAD +
-    '<form method="post" action="/oauth/start"><h1>Hubungkan WhatsApp</h1>' +
-    '<p>Masukkan PIN. PIN ini dipakai untuk tarik saldo dan kelola nomor.</p>' +
-    (error ? `<p style="color:#f87171">${error}</p>` : '') +
-    '<input name="pin" inputmode="numeric" pattern="\\d{4,6}" minlength="4" maxlength="6" required autofocus>' +
-    '<br><button type="submit">Lanjut ke dashboard ICS</button></form>'
+    '<div class="card">' +
+    '<div class="brand"><span class="logo">🤖</span><span>Bot Pusat<span class="sub">Hubungkan WhatsApp</span></span></div>' +
+    (error ? `<div class="err">${escapeHtml(error)}</div>` : '') +
+    '<form method="post" action="/oauth/start">' +
+    '<label for="pin">PIN 4–6 digit</label>' +
+    '<input id="pin" name="pin" type="password" inputmode="numeric" pattern="\\d{4,6}" minlength="4" maxlength="6" placeholder="••••" required autofocus>' +
+    '<button type="submit">Lanjut ke Dashboard ICS</button>' +
+    '</form>' +
+    '<div class="note">PIN dipakai untuk tarik saldo &amp; kelola nomor.</div>' +
+    '</div>'
   )
+}
+
+function resultPage(title, body) {
+  return PAGE_HEAD + `<div class="card ok"><h1>${title}</h1><p>${body}</p></div>`
 }
 
 function readBody(req) {
@@ -213,12 +242,14 @@ export async function handleOAuthRequest(db, req, res, logger) {
     if (out.ok) {
       logger?.info?.({ icsUserId: out.user.ics_user_id }, 'OAuth callback sukses')
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(
-        PAGE_HEAD + '<div><h1>WhatsApp terhubung</h1><p>Silakan kembali ke WhatsApp dan ketik <b>MENU</b>.</p></div>'
+        resultPage('WhatsApp terhubung ✅', 'Berhasil. Silakan kembali ke WhatsApp dan ketik <b>MENU</b>.')
       )
     } else {
       // token_ref & raw token tidak pernah masuk log — hanya status/pesan.
       logger?.warn?.({ status: out.status, error: out.error }, 'OAuth callback ditolak')
-      res.writeHead(out.status, { 'Content-Type': 'text/plain; charset=utf-8' }).end(`OAuth ditolak: ${out.error}`)
+      res.writeHead(out.status, { 'Content-Type': 'text/html; charset=utf-8' }).end(
+        resultPage('OAuth ditolak', escapeHtml(out.error))
+      )
     }
     return true
   }
