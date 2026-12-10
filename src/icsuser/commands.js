@@ -365,6 +365,7 @@ async function cmdCh(ctx) {
 async function cmdSal(ctx) {
   const { client, event, db, pusatIdentity, pusatReply } = ctx
   const jid = event.key.remoteJid
+  ensureBotSchema(db)
   if (pusatIdentity.kind === 'uplink') {
     // SAL uplink = saldo ICS + profit tersedia (profit − hold pending).
     const uid = pusatIdentity.user.ics_user_id
@@ -389,13 +390,27 @@ async function cmdSal(ctx) {
   }
   const mitra = pusatIdentity.agen
   const avail = availableSaldo(db, mitra.id)
+  // Statistik analog transaksiStats tenant, tapi sumbernya order_queue bot.
+  const today = new Date().toISOString().slice(0, 10)
+  const st = {
+    proses: db.raw
+      .prepare(`SELECT COUNT(*) AS c FROM order_queue WHERE agen_id = ? AND status IN ('queued','in_flight')`)
+      .get(mitra.id).c,
+    hariIni: db.raw
+      .prepare(
+        `SELECT COALESCE(SUM(harga_akhir), 0) AS s FROM order_queue
+          WHERE agen_id = ? AND created_at >= ? AND status IN ('settled','queued','in_flight')`
+      )
+      .get(mitra.id, today).s,
+  }
   await client.message.send(
     jid,
     pusatReply(
       `Yth. Kak ${mitra.nama}\n` +
         `ID Anda ${mitra.kode}\n` +
-        `Saldo: ${formatRupiah(avail)} (saldo ${formatRupiah(mitra.saldo)} − hold ${formatRupiah(activeHoldTotal(db, mitra.id))})\n` +
-        `Komisi: ${formatRupiah(mitra.komisi)}`
+        `Saldo: ${formatRupiah(avail)} Limit: 0\n` +
+        `Dalam proses: ${formatRupiah(st.proses)} Terpakai hari ini: ${formatRupiah(st.hariIni)} Komisi: ${formatRupiah(mitra.komisi)}\n\n` +
+        'Ketik TUKAR utk ambil komisi'
     )
   )
 }
