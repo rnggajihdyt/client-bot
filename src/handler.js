@@ -449,7 +449,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
 
     // wd — tampilkan/ubah setting. Format: WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM
     if (parsed.cmd === 'wd') {
-      const [key, valRaw] = args
+      const [key, ...valParts] = args
       if (!key) {
         const s = wdSettings(db)
         return reply(
@@ -460,13 +460,16 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
             `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL | WD.EXPIRE.JAM`
         )
       }
-      const val = parseNumber(valRaw)
+      // Nominal boleh pakai titik ribuan (mis. 50.000) — parser memecah titik,
+      // jadi gabungkan lagi sisa argumen sebelum parse.
+      const val = parseNumber(valParts.join(''))
       if (!Number.isFinite(val) || val < 0) return reply('Nilai tidak valid')
       const map = { min: 'wd_min', fee: 'wd_fee', expire: 'wd_expire' }
       const setting = map[String(key).toLowerCase()]
       if (!setting) return reply('Kunci tidak dikenal. Pakai MIN/FEE/EXPIRE')
       db.setSetting(setting, val)
-      return reply(`Setting ${setting} diubah menjadi ${val}.`)
+      const shown = setting === 'wd_expire' ? `${val} jam` : `Rp${formatRupiah(val)}`
+      return reply(`Setting ${setting} diubah menjadi ${shown}.`)
     }
   }
 
