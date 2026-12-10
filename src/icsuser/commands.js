@@ -699,6 +699,11 @@ async function cmdDepo(ctx) {
     await client.message.send(jid, pusatReply('Hubungi owner ICS'))
     return
   }
+  // Downline pemilik saldo yang dikredit; uplink deposit hanya lewat web ICS.
+  if (pusatIdentity.kind !== 'downline') {
+    await client.message.send(jid, pusatReply('Deposit uplink hanya via web. Gunakan dashboard ICS untuk top-up saldo.'))
+    return
+  }
 
   if (!args.length) {
     try {
@@ -723,11 +728,6 @@ async function cmdDepo(ctx) {
   }
   if (!method) {
     await client.message.send(jid, pusatReply('Gunakan format: DEPO.NOMINAL.METODE'))
-    return
-  }
-  // Downline pemilik saldo yang dikredit; uplink sendiri tidak punya saldo bot.
-  if (pusatIdentity.kind !== 'downline') {
-    await client.message.send(jid, pusatReply('Deposit downline diajukan oleh downline. Uplink tidak punya saldo bot.'))
     return
   }
   const agenId = pusatIdentity.agen.id
@@ -764,7 +764,7 @@ function pusatFormats(kind) {
   const isUplink = kind === 'uplink'
   const format2 = [
     '*FORMAT 2 (DEPOSIT & TAMBAH AGEN)*',
-    isUplink ? '' : '• Deposit : DEPO.NOMINAL.METODE',
+    '• Deposit : DEPO.NOMINAL.METODE',
     '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
