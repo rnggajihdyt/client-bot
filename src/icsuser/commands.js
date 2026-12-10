@@ -619,6 +619,18 @@ async function notifyOwner(ctx, text) {
   }
 }
 
+// ================= LNO (daftar nomor) =================
+// Uplink → ics_user_nomor; downline → agen_nomor. Nomor utama selalu di depan.
+async function cmdLno(ctx) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply } = ctx
+  const jid = event.key.remoteJid
+  const isUplink = pusatIdentity.kind === 'uplink'
+  const utama = isUplink ? pusatIdentity.user.wa_nohp : pusatIdentity.agen.nohp
+  const paralel = isUplink ? icsDb.nomorOf(pusatIdentity.user.ics_user_id) : db.nomorOf(pusatIdentity.agen.id)
+  const all = [utama, ...paralel].filter(Boolean).map(displayNohp)
+  await client.message.send(jid, pusatReply(`*Nomor Anda:*\n${all.join('\n')}`))
+}
+
 // ================= TNO / HNO (nomor paralel, wajib PIN) =================
 // Uplink → ics_user_nomor; downline → agen_nomor. Satu akun per nomor lintas
 // kedua tabel. Nomor utama tak bisa diganti/dihapus dari bot.
@@ -769,7 +781,7 @@ function pusatFormats(kind) {
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
   if (isUplink) format4.push('• Tarik Profit : TARIK.NOMINAL.NOREK.PIN')
-  format4.push('• Tambah No Paralel : TNO.NOHP.PIN', '• Hapus No Paralel : HNO.NOHP.PIN')
+  format4.push('• Tambah No Paralel : TNO.NOHP.PIN', '• Hapus No Paralel : HNO.NOHP.PIN', '• Cek Daftar Nomor : LNO')
   if (!isUplink) format4.push('• Tukar Komisi : TUKAR')
   return {
     format1:
@@ -819,6 +831,7 @@ const HANDLERS = {
   tarik: cmdTarik,
   tno: (ctx) => cmdTnoHno(ctx, 'TNO'),
   hno: (ctx) => cmdTnoHno(ctx, 'HNO'),
+  lno: cmdLno,
   depo: cmdDepo,
   all: (ctx) => cmdMenu(ctx, 'all'),
   format: (ctx) => cmdMenu(ctx, 'format'),
