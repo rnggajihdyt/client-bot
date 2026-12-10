@@ -143,14 +143,18 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     // ke semua command super; identitas lain dirutekan (uplink/downline/tenant/asing).
     const pusatSession = registry.isBootstrapSession(sessionId) && !registry.getSession(sessionId)?.admin_nohp
     let pusatIdentity = null
-    if (pusatSession && !isSuper) {
+    if (pusatSession) {
       pusatIdentity = resolvePusatIdentity({ icsDb: icsUserDb(), sessionDb: db, numbers })
-      const decision = routePusat({ identity: pusatIdentity })
-      if (!decision.proceed) {
-        await h.onIncoming()
-        if (config.autoRead) await markRead(client, event)
-        await safeSend(client, event.key.remoteJid, decision.reply, undefined, log)
-        return
+      // Owner (isSuper) tak pernah diblokir rute: ia tetap bisa menjangkau menu
+      // super walau nomornya juga terikat sebagai uplink.
+      if (!isSuper) {
+        const decision = routePusat({ identity: pusatIdentity })
+        if (!decision.proceed) {
+          await h.onIncoming()
+          if (config.autoRead) await markRead(client, event)
+          await safeSend(client, event.key.remoteJid, decision.reply, undefined, log)
+          return
+        }
       }
     }
 
@@ -201,7 +205,8 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
 
     // Rute command kubu pengguna (uplink/downline) lebih dulu, sebelum guard
     // tenant/super. Command pusat tak didaftarkan ke registry global.
-    if (pusatIdentity && isPusatCommand(parsed.cmd) && !isSuper) {
+    const pusatKind = pusatIdentity?.kind
+    if ((pusatKind === 'uplink' || pusatKind === 'downline') && isPusatCommand(parsed.cmd)) {
       const pctx = {
         client,
         event,
