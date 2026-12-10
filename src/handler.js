@@ -55,15 +55,24 @@ const OWNER_PUSAT_CMDS = new Set(['ktarik', 'btarik', 'wd', 'wdlist', 'lapics'])
 // tenant (TIKET/QRIS) walau pengirim owner/super yang bukan uplink.
 const PUSAT_MENU_CMDS = new Set(['all', 'format', 'format1', 'format2', 'format3', 'format4', 'menu'])
 
-// Menu untuk owner pusat (super): hanya ajuan tarik + setting + super.
+// Menu untuk owner pusat (super): owner = super admin, satu entitas. Gabung
+// command owner-pusat (tarik) + super (session). Dipakai menu all/format dan
+// chat tak dikenal di sesi pusat.
 const OWNER_PUSAT_MENU =
-  '*MENU PUSAT (OWNER)*\n' +
-  '• Ajuan tarik pending : WDLIST\n' +
-  '• Proses tarik : KTARIK.IDTARIK\n' +
-  '• Tolak tarik : BTARIK.IDTARIK\n' +
-  '• Setting tarik : WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM\n' +
-  '• Laporan bot : LAPICS[HARI|BULAN|YYYY-MM]\n' +
-  '• Command super : CMD'
+  '*MENU OWNER PUSAT*\n' +
+  '_Ajuan Tarik_\n' +
+  '• WDLIST — ajuan tarik pending\n' +
+  '• KTARIK.IDTARIK — proses tarik\n' +
+  '• BTARIK.IDTARIK — tolak tarik\n' +
+  '• WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM\n' +
+  '• LAPICS[HARI|BULAN|YYYY-MM] — laporan bot\n' +
+  '\n_Super Admin_\n' +
+  '• SESI — daftar session\n' +
+  '• SESIBUAT.ID.NOMORADMIN[.NOMORWA][LABEL]\n' +
+  '• SESION.ID / SESIOFF.ID\n' +
+  '• SESIHAPUS.ID\n' +
+  '• LAPTRX.ID[HARI|BULAN|YYYY-MM-DD]\n' +
+  '• WEBREPORT — link web report'
 
 // A deactivated mitra may still read its own status, the menus and reach admin.
 const ALLOWED_WHEN_INACTIVE = new Set(['sal', 'format', 'format1', 'format2', 'format3', 'format4', 'all', 'menu', 'help', 'cs'])
@@ -372,7 +381,9 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       // is ignored (typing random text must not spam the chat).
       // Mitra juga dibalas dengan saran format (dulu diam); super tetap ke menu.
       if (isSuper) {
-        await handleSuper(event, { cmd: '', args: [] })
+        // Di sesi pusat: owner = super, satu entitas → menu gabungan.
+        if (pusatSession) await safeSend(client, event.key.remoteJid, OWNER_PUSAT_MENU, undefined, log)
+        else await handleSuper(event, { cmd: '', args: [] })
         return
       }
       await safeSend(client, event.key.remoteJid, unknownCommandText(prefix), { quote: event }, log)
