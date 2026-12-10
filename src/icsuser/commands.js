@@ -335,7 +335,7 @@ function hargaJualUntuk(db, agenId) {
 }
 
 async function cmdCh(ctx) {
-  const { client, event, db, pusatIdentity, pusatReply, args, log, sessionId } = ctx
+  const { client, event, db, icsDb, pusatIdentity, pusatReply, args, log, sessionId } = ctx
   const jid = event.key.remoteJid
   await ensureFreshBotCatalog({ logger: log, sessionId, wait: false })
 
@@ -345,13 +345,13 @@ async function cmdCh(ctx) {
 
   const rawQuery = args[0]
   if (!rawQuery) {
-    const cats = [...new Set(db.listBotKatalog().map((p) => p.kategori).filter(Boolean))]
+    const cats = [...new Set(icsDb.listBotKatalog().map((p) => p.kategori).filter(Boolean))]
     const hint = cats.length ? `\nKategori: ${cats.join(', ')}` : ''
     await client.message.send(jid, pusatReply(`Gunakan format: CH.KODE atau CH.PREFIX.HAL (contoh: CH.XDA.1)${hint}`))
     return
   }
   const query = String(rawQuery).toUpperCase()
-  const rows = db.listBotKatalog(query)
+  const rows = icsDb.listBotKatalog(query)
   if (!rows.length) {
     await client.message.send(jid, pusatReply('Produk tidak ditemukan'))
     return
