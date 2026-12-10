@@ -19,7 +19,7 @@ import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
 import { handlePusatCommand, isPusatCommand } from './icsuser/commands.js'
 import { settleWithdraw, rejectWithdraw, wdSettings } from './icsuser/withdraw.js'
-import { getTarik } from './icsuser/ledger.js'
+import { getTarik, ensureBotSchema } from './icsuser/ledger.js'
 import { teksLapics } from './icsuser/report.js'
 
 const commandPrefix = config.commandPrefix
@@ -341,6 +341,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   async function handleOwnerPusat(event, parsed) {
     const jid = event.key.remoteJid
     const reply = (msg) => safeSend(client, jid, msg, undefined, log)
+    ensureBotSchema(db)
     const icsDb = icsUserDb()
     const uplinkOf = (uid) => icsDb.findByIcsUserId(uid)
     const args = parsed.args

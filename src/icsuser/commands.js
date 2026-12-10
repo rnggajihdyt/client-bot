@@ -406,6 +406,7 @@ async function cmdSal(ctx) {
 async function cmdLap(ctx) {
   const { client, event, db, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
+  ensureBotSchema(db)
   const { from, to, label } = parseRange(args[0])
 
   if (pusatIdentity.kind === 'uplink') {
@@ -461,6 +462,7 @@ async function cmdLap(ctx) {
 async function cmdRek(ctx) {
   const { client, event, db, pusatIdentity, pusatReply } = ctx
   const jid = event.key.remoteJid
+  ensureBotSchema(db)
   if (pusatIdentity.kind === 'uplink') {
     // Uplink uang = profit; mutasi = profit_ledger + riwayat tarik.
     const uid = pusatIdentity.user.ics_user_id
