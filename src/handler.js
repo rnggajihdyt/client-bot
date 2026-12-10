@@ -51,6 +51,20 @@ const SUPER_ONLY_COMMANDS = new Set(['status', 'sessions', 'cmd', 'env', 'restar
 // Owner pusat: proses ajuan tarik uplink + setting penarikan (US-007/011).
 const OWNER_PUSAT_CMDS = new Set(['ktarik', 'btarik', 'wd', 'wdlist', 'lapics'])
 
+// Menu kubu pengguna: di sesi pusat selalu dilayani menu pusat, tak pernah menu
+// tenant (TIKET/QRIS) walau pengirim owner/super yang bukan uplink.
+const PUSAT_MENU_CMDS = new Set(['all', 'format', 'format1', 'format2', 'format3', 'format4', 'menu'])
+
+// Menu untuk owner pusat (super): hanya ajuan tarik + setting + super.
+const OWNER_PUSAT_MENU =
+  '*MENU PUSAT (OWNER)*\n' +
+  '• Ajuan tarik pending : WDLIST\n' +
+  '• Proses tarik : KTARIK.IDTARIK\n' +
+  '• Tolak tarik : BTARIK.IDTARIK\n' +
+  '• Setting tarik : WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM\n' +
+  '• Laporan bot : LAPICS[HARI|BULAN|YYYY-MM]\n' +
+  '• Command super : CMD'
+
 // A deactivated mitra may still read its own status, the menus and reach admin.
 const ALLOWED_WHEN_INACTIVE = new Set(['sal', 'format', 'format1', 'format2', 'format3', 'format4', 'all', 'menu', 'help', 'cs'])
 
@@ -224,6 +238,37 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
       } catch (err) {
         log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+        await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+      }
+      return
+    }
+
+    // Sesi pusat: menu selalu menu kubu pengguna, bukan menu tenant (TIKET/QRIS)
+    // maupun super. Uplink/downline sudah ditangani blok di atas; sisanya di sini
+    // berarti owner (super) atau identitas pusat lain yang bukan pengguna.
+    if (pusatSession && PUSAT_MENU_CMDS.has(parsed.cmd)) {
+      if (isSuper) {
+        await safeSend(client, event.key.remoteJid, OWNER_PUSAT_MENU, undefined, log)
+        return
+      }
+      const menuIdentity = { kind: 'uplink', user: null }
+      try {
+        await handlePusatCommand({
+          client,
+          event,
+          args: parsed.args,
+          rawText: text,
+          log,
+          sessionId,
+          db,
+          icsDb: icsUserDb(),
+          pusatIdentity: menuIdentity,
+          icsUser: null,
+          pusatReply: (t) => pusatReplyText(menuIdentity, t),
+          cmd: parsed.cmd,
+        })
+      } catch (err) {
+        log.error({ err, cmd: parsed.cmd }, 'pusat menu failed')
         await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
       }
       return

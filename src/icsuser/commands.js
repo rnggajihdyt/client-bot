@@ -835,6 +835,7 @@ const HANDLERS = {
   depo: cmdDepo,
   all: (ctx) => cmdMenu(ctx, 'all'),
   format: (ctx) => cmdMenu(ctx, 'format'),
+  menu: (ctx) => cmdMenu(ctx, 'format'),
   format1: (ctx) => cmdMenu(ctx, 'format1'),
   format2: (ctx) => cmdMenu(ctx, 'format2'),
   format3: (ctx) => cmdMenu(ctx, 'format3'),
