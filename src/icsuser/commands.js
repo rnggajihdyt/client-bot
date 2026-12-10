@@ -748,6 +748,59 @@ async function cmdDepo(ctx) {
   }
 }
 
+// ================= MENU (ALL/FORMAT) =================
+// Menu kubu pengguna. Dipisah dari menu tenant (TIKET/QRIS/admin/super) agar
+// downline tidak melihat hal yang bukan milik kubu ini.
+const PUSAT_OVERVIEW =
+  '*PANDUAN TRANSAKSI*\n' +
+  '• FORMAT1 : Transaksi & Cek Saldo\n' +
+  '• FORMAT2 : Deposit & Tambah Agen\n' +
+  '• FORMAT3 : Kelola Downline & Markup\n' +
+  '• FORMAT4 : Akun & Nomor'
+
+// Menu per role: uplink tak punya saldo bot (tanpa DEPO/TUKAR); downline tak
+// bisa tarik profit uplink. Sisa command sama.
+function pusatFormats(kind) {
+  const isUplink = kind === 'uplink'
+  const format2 = [
+    '*FORMAT 2 (DEPOSIT & TAMBAH AGEN)*',
+    isUplink ? '' : '• Deposit : DEPO.NOMINAL.METODE',
+    '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
+  ]
+  const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
+  if (isUplink) format4.push('• Tarik Profit : TARIK.NOMINAL.NOREK.PIN')
+  format4.push('• Tambah No Paralel : TNO.NOHP.PIN', '• Hapus No Paralel : HNO.NOHP.PIN')
+  if (!isUplink) format4.push('• Tukar Komisi : TUKAR')
+  return {
+    format1:
+      '*FORMAT 1 (TRANSAKSI & CEK SALDO)*\n' +
+      '• Beli : BELI.KODE.TUJUAN.PIN\n' +
+      '• Cek Saldo : SAL\n' +
+      '• Cek Harga : CH.KODE\n' +
+      '• Laporan : LAP\n' +
+      '• Mutasi : REK',
+    format2: format2.filter(Boolean).join('\n'),
+    format3:
+      '*FORMAT 3 (KELOLA DOWNLINE & MARKUP)*\n' +
+      '• List Downline : LDL\n' +
+      '• Ubah Markup : MP.KODE.MARKUP.PIN\n' +
+      '• Nonaktifkan : NA.KODE.PIN\n' +
+      '• Aktifkan : AKTIF.KODE.PIN\n' +
+      '• Hapus Agen : HAPUS.KODE.PIN\n' +
+      '• Reset PIN : GPN.KODE.PINBARU.PIN',
+    format4: format4.join('\n'),
+  }
+}
+
+async function cmdMenu(ctx, key) {
+  const { client, event, pusatIdentity, pusatReply } = ctx
+  const jid = event.key.remoteJid
+  const formats = pusatFormats(pusatIdentity.kind)
+  const text =
+    key === 'all' ? Object.values(formats).join('\n\n') : key === 'format' ? PUSAT_OVERVIEW : formats[key]
+  await client.message.send(jid, pusatReply(text))
+}
+
 // ================= dispatch =================
 const HANDLERS = {
   daftar: cmdDaftar,
@@ -767,6 +820,12 @@ const HANDLERS = {
   tno: (ctx) => cmdTnoHno(ctx, 'TNO'),
   hno: (ctx) => cmdTnoHno(ctx, 'HNO'),
   depo: cmdDepo,
+  all: (ctx) => cmdMenu(ctx, 'all'),
+  format: (ctx) => cmdMenu(ctx, 'format'),
+  format1: (ctx) => cmdMenu(ctx, 'format1'),
+  format2: (ctx) => cmdMenu(ctx, 'format2'),
+  format3: (ctx) => cmdMenu(ctx, 'format3'),
+  format4: (ctx) => cmdMenu(ctx, 'format4'),
 }
 
 export function isPusatCommand(cmd) {
