@@ -370,23 +370,18 @@ async function cmdSal(ctx) {
   const jid = event.key.remoteJid
   ensureBotSchema(db)
   if (pusatIdentity.kind === 'uplink') {
-    // SAL uplink = saldo ICS + profit tersedia (profit − hold pending).
+    // SAL uplink = saldo ICS + profit. Format wajib (2 baris): kode reseller
+    // harus kode ICS asli (bukan ics_user_id), nominal pakai "Rp".
     const uid = pusatIdentity.user.ics_user_id
+    const kode = pusatIdentity.user.kode_reseller || '-'
     const profit = profitTotal(db, uid)
     const avail = profitAvailable(db, uid)
-    const pending = listPendingTarik(db, uid)
     const saldo = await saldoIcs(pusatIdentity)
-    const holdText = pending.length
-      ? `\nTarik pending: ${pending.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}`).join(', ')}`
-      : ''
     await client.message.send(
       jid,
       pusatReply(
         `Yth. Kak ${pusatIdentity.user.nama || uid}\n` +
-          `Akun ICS: ${uid}\n` +
-          `Saldo ICS: ${formatRupiah(saldo)}\n` +
-          `Profit total: ${formatRupiah(profit)}\n` +
-          `Profit tersedia: ${formatRupiah(avail)}${holdText}`
+          `Kode reseller ${kode}, Saldo ICS Rp${formatRupiah(saldo)}, Profit total Rp${formatRupiah(profit)}, Profit tersedia Rp${formatRupiah(avail)}`
       )
     )
     return
