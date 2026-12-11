@@ -780,7 +780,17 @@ async function cmdDepo(ctx) {
   const amount = parseNumber(args[0])
   const method = String(args[1] ?? '').toLowerCase()
   if (!Number.isInteger(amount) || amount < 1000) {
-    await client.message.send(jid, pusatReply('Nominal deposit minimal 1.000'))
+    // Penulisan ribuan salah (mis. 10.0000) memecah nominal jadi >1 token
+    // numerik. Beri tahu aturan penulisan, bukan sekadar "minimal".
+    const malformed = args.length >= 2 && /^\d+$/.test(args[0] ?? '') && /^\d+$/.test(args[1] ?? '')
+    await client.message.send(
+      jid,
+      pusatReply(
+        malformed
+          ? 'Format nominal salah. Titik ribuan harus 3 digit per grup (10.000 / 1.000.000), atau tanpa titik (100000). Contoh: DEPO.10.000.bca'
+          : 'Nominal deposit minimal 1.000, contoh: DEPO.50.000.bca'
+      )
+    )
     return
   }
   if (!method) {
