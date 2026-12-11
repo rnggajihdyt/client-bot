@@ -766,7 +766,7 @@ async function cmdDepo(ctx) {
     try {
       const res = await listDepositMethods(token)
       const methods = filterDepositMethods(res?.data ?? [])
-      const lines = methods.map((m) => `• ${m.code} — ${m.name}${m.type === 'BANK' ? ` (${m.bank_name || ''})` : ''}`)
+      const lines = methods.map((m) => `• ${m.code} — ${m.name}`)
       await client.message.send(
         jid,
         pusatReply(`*Metode deposit:*\n${lines.join('\n')}\n\nBuat tiket: DEPO.NOMINAL.METODE`)
