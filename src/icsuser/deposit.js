@@ -2,15 +2,22 @@
 // tidak bisa atomik → idempoten per id pembayaran (`deposit_seen`) + rekonsiliasi
 // berkala. Uang masuk ke rekening owner, saldo ICS U bertambah, bot menambah saldo
 // bot downline (alokasi). Transfer ke ICS selalu full (termasuk kode unik).
-import { randomBytes } from 'node:crypto'
 import { config } from '../config.js'
 import { ics } from '../ics.js'
 import { ensureBotSchema } from './ledger.js'
 
+// Refid deposit: prefix kode bank (uppercase, tanpa dash) + digit epoch, total
+// 15 karakter — sama panjang dengan refid transaksi (BT + epoch ms). Monotonic
+// counter: dua deposit di ms yang sama tetap unik.
+const REFID_LEN = 15
+let lastRefMs = 0
 export function newDepositRefid(bankCode = 'DEP') {
-  const code = String(bankCode).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6) || 'DEP'
-  const r = randomBytes(4).toString('hex').toUpperCase()
-  return `${code}-${r}`
+  const code = String(bankCode).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'DEP'
+  let n = Date.now()
+  if (n <= lastRefMs) n = lastRefMs + 1
+  lastRefMs = n
+  const suffixLen = Math.max(1, REFID_LEN - code.length)
+  return `${code}${String(n).slice(-suffixLen).padStart(suffixLen, '0')}`
 }
 
 export function listDepositMethods(token) {
