@@ -728,6 +728,15 @@ async function cmdTnoHno(ctx, action) {
   await client.message.send(jid, pusatReply(`Nomor ${displayNohp(nohp)} dihapus.`))
 }
 
+// QRIS/QRISv2 deprecated: frontend ICS sudah memblokir, backend masih
+// mengembalikan. Bot ikut menyaring agar tak muncul/dipakai dari kubu pengguna.
+const DEPRECATED_METHODS = new Set(['qris', 'qrisv2'])
+function filterDepositMethods(methods) {
+  return methods.filter(
+    (m) => !DEPRECATED_METHODS.has(String(m.code ?? '').toLowerCase()) && String(m.type ?? '').toUpperCase() !== 'QRIS'
+  )
+}
+
 // ================= DEPO (deposit downline/uplink atas nama uplink) =================
 // DEPO → daftar metode; DEPO.NOMINAL.METODE → buat tiket atas nama uplink.
 // Uang masuk rekening owner. Downline: saldo ICS U + saldo bot downline bertambah.
@@ -756,7 +765,7 @@ async function cmdDepo(ctx) {
   if (!args.length) {
     try {
       const res = await listDepositMethods(token)
-      const methods = res?.data ?? []
+      const methods = filterDepositMethods(res?.data ?? [])
       const lines = methods.map((m) => `• ${m.code} — ${m.name}${m.type === 'BANK' ? ` (${m.bank_name || ''})` : ''}`)
       await client.message.send(
         jid,
@@ -776,6 +785,10 @@ async function cmdDepo(ctx) {
   }
   if (!method) {
     await client.message.send(jid, pusatReply('Gunakan format: DEPO.NOMINAL.METODE'))
+    return
+  }
+  if (DEPRECATED_METHODS.has(method)) {
+    await client.message.send(jid, pusatReply('Metode QRIS sudah tidak tersedia. Ketik DEPO untuk daftar metode.'))
     return
   }
   try {
