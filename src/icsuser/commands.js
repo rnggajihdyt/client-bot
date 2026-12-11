@@ -27,6 +27,7 @@ import {
 } from './ledger.js'
 import { wdSettings, requestWithdraw, rekeningOrLast } from './withdraw.js'
 import { placeBotOrder } from './order.js'
+import { parseOrderBatch } from '../commands/supplier.js'
 import { createBotDeposit, listDepositMethods } from './deposit.js'
 import { pusatReplyText } from './notify.js'
 import { parseRange } from '../report.js'
@@ -511,14 +512,11 @@ async function cmdRek(ctx) {
 }
 
 // ================= BELI =================
-async function cmdBeli(ctx) {
-  const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
+// Kirim satu order kubu pengguna ke ICS lewat placeBotOrder lalu balas status.
+async function submitBotOrder(ctx, kodeRaw, tujuanRaw) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply } = ctx
   const jid = event.key.remoteJid
-  if (args.length < 2) {
-    await client.message.send(jid, pusatReply('Gunakan format: BELI.KODE.TUJUAN.PIN'))
-    return
-  }
-  const [kode, tujuanRaw] = args
+  const kode = String(kodeRaw).toUpperCase()
   const tujuan = normalizeNohp(tujuanRaw)
   if (!tujuan) {
     await client.message.send(jid, pusatReply('Nomor tujuan tidak valid'))
@@ -538,38 +536,52 @@ async function cmdBeli(ctx) {
       ? { kind: 'uplink' }
       : { kind: 'downline', agen: pusatIdentity.agen }
 
-  const r = await placeBotOrder({
-    db,
-    icsDb,
-    buyer,
-    uplink,
-    kode: String(kode).toUpperCase(),
-    tujuan,
-    token,
-  })
+  const r = await placeBotOrder({ db, icsDb, buyer, uplink, kode, tujuan, token })
   if (!r.ok) {
     await client.message.send(jid, pusatReply(r.reply || 'Transaksi gagal diproses'))
     return
   }
   if (r.immediate === 'success') {
-    const kodeUp = String(kode).toUpperCase()
     if (buyer.kind === 'downline') {
-      await client.message.send(jid, pusatReply(`${kodeUp}.${displayNohp(tujuan)} SUKSES. Saldo Anda ${formatRupiah(availableSaldo(db, buyer.agen.id))}`))
+      await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} SUKSES. Saldo Anda ${formatRupiah(availableSaldo(db, buyer.agen.id))}`))
     } else {
-      await client.message.send(jid, pusatReply(`${kodeUp}.${displayNohp(tujuan)} SUKSES.`))
+      await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} SUKSES.`))
     }
     return
   }
   if (r.immediate === 'failed') {
-    await client.message.send(jid, pusatReply(`${String(kode).toUpperCase()}.${displayNohp(tujuan)} GAGAL. ${r.reply || 'Silakan dicoba kembali nanti.'}`))
+    await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} GAGAL. ${r.reply || 'Silakan dicoba kembali nanti.'}`))
     return
   }
   if (r.limit) {
-    await client.message.send(jid, pusatReply(`${String(kode).toUpperCase()}.${displayNohp(tujuan)} antrean penuh, akan diproses otomatis.`))
+    await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} antrean penuh, akan diproses otomatis.`))
     return
   }
   // pending / queued
-  await client.message.send(jid, pusatReply(`${String(kode).toUpperCase()}.${displayNohp(tujuan)} sedang diproses, mohon tunggu.`))
+  await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} sedang diproses, mohon tunggu.`))
+}
+
+async function cmdBeli(ctx) {
+  const { client, event, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+  if (args.length < 2) {
+    await client.message.send(jid, pusatReply('Gunakan format: BELI.KODE.TUJUAN.PIN'))
+    return
+  }
+  await submitBotOrder(ctx, args[0], args[1])
+}
+
+// Shorthand beli tanpa prefix `BELI`: "KODE TUJUAN" / "TUJUAN KODE" (juga titik
+// & multi baris). Hanya dipicu bila kode produk ada di katalog bot, agar chat
+// acak tak dianggap order. Analog tryDirectOrder tenant, tapi pakai placeBotOrder.
+export async function tryPusatDirectOrder(ctx) {
+  const { rawText, icsDb } = ctx
+  if (!rawText || !icsDb?.getBotKatalog) return false
+  const lookup = (code) => icsDb.getBotKatalog(code) ?? null
+  const batch = parseOrderBatch(rawText, lookup)
+  if (!batch || !batch.items.length || !batch.anyMatchedDb) return false
+  for (const it of batch.items) await submitBotOrder(ctx, it.kode, it.tujuan)
+  return true
 }
 
 // ================= TARIK (uplink, dari profit) =================

@@ -17,7 +17,7 @@ import { getIcsDb } from './icsuser/db.js'
 import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
-import { handlePusatCommand, isPusatCommand } from './icsuser/commands.js'
+import { handlePusatCommand, isPusatCommand, tryPusatDirectOrder } from './icsuser/commands.js'
 import { settleWithdraw, rejectWithdraw, wdSettings } from './icsuser/withdraw.js'
 import { getTarik, ensureBotSchema } from './icsuser/ledger.js'
 import { teksLapics } from './icsuser/report.js'
@@ -229,7 +229,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     // Rute command kubu pengguna (uplink/downline) lebih dulu, sebelum guard
     // tenant/super. Command pusat tak didaftarkan ke registry global.
     const pusatKind = pusatIdentity?.kind
-    if ((pusatKind === 'uplink' || pusatKind === 'downline') && isPusatCommand(parsed.cmd)) {
+    if (pusatKind === 'uplink' || pusatKind === 'downline') {
       const pctx = {
         client,
         event,
@@ -243,13 +243,18 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
         pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
       }
-      try {
-        await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
-      } catch (err) {
-        log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
-        await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+      if (isPusatCommand(parsed.cmd)) {
+        try {
+          await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
+        } catch (err) {
+          log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+          await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+        }
+        return
       }
-      return
+      // Shorthand beli tanpa prefix: "KODE TUJUAN" / "TUJUAN KODE" (juga titik
+      // & multi baris), hanya bila kode cocok katalog bot. Mirip tenant.
+      if (await tryPusatDirectOrder(pctx)) return
     }
 
     // Sesi pusat: menu selalu menu kubu pengguna, bukan menu tenant (TIKET/QRIS)

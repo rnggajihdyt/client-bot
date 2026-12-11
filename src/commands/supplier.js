@@ -122,7 +122,7 @@ export function parseOrderLine(line, lookupProduct) {
   }
 }
 
-function parseOrderBatch(rawText, lookupProduct) {
+export function parseOrderBatch(rawText, lookupProduct) {
   const lines = String(rawText ?? '')
     .split(/\r?\n/)
     .map((l) => l.trim())
