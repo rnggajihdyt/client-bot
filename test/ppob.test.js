@@ -241,6 +241,19 @@ test('ppob parser', () => {
   assert.equal(parsePpob(''), null)
 })
 
+test('ppob parser gabung titik ribuan', () => {
+  // nominal titik-ribuan digabung, tak terpotong
+  assert.deepEqual(parsePpob('WD.MIN.50.000'), { cmd: 'wd', args: ['MIN', '50000'] })
+  assert.deepEqual(parsePpob('TARIK.50.000.1234567890.1234'), { cmd: 'tarik', args: ['50000', '1234567890', '1234'] })
+  assert.deepEqual(parsePpob('TARIK.1.000.000.1234'), { cmd: 'tarik', args: ['1000000', '1234'] })
+  assert.deepEqual(parsePpob('DEPO.25.000.bca'), { cmd: 'depo', args: ['25000', 'bca'] })
+  assert.deepEqual(parsePpob('MP.RS0001.1.500.1234'), { cmd: 'mp', args: ['RS0001', '1500', '1234'] })
+  // nomor HP (digit awal >=4) tak ikut tergabung
+  assert.deepEqual(parsePpob('BELI.XDA13.081200000001.1234'), { cmd: 'beli', args: ['XDA13', '081200000001', '1234'] })
+  assert.deepEqual(parsePpob('DAFTAR.Budi.Jkt.085100000003.2000.1234'), { cmd: 'daftar', args: ['Budi', 'Jkt', '085100000003', '2000', '1234'] })
+  assert.deepEqual(parsePpob('XDA13.0812.1234'), { cmd: 'xda13', args: ['0812', '1234'] })
+})
+
 after(() => {
   db.close()
   try {
