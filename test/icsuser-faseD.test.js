@@ -162,9 +162,9 @@ test('LIMIT_RE cocokkan pesan ICS limit', () => {
   assert.ok(!LIMIT_RE.test('Stok sedang kosong'))
 })
 
-test('newRefId unik + prefix BOT-', () => {
+test('newRefId unik + prefix BT', () => {
   const a = newRefId()
   const b = newRefId()
-  assert.match(a, /^BOT-/)
+  assert.match(a, /^BT\d+$/)
   assert.notEqual(a, b)
 })

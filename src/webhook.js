@@ -7,7 +7,7 @@ import { ics } from './ics.js'
 import { config, sessionPath } from './config.js'
 import { expireTickets } from './commands/deposit.js'
 import { formatRupiah } from './money.js'
-import { toJid } from './utils.js'
+import { toJid, displayNohp } from './utils.js'
 import { getIcsDb } from './icsuser/db.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
@@ -210,10 +210,17 @@ export function handleBotWebhook(logger, { raw, signature }) {
 
 function notifyBotBuyer(logger, db, result) {
   const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
-  if (!client || !result.buyerNohp) return
+  if (!client) return
+  const q = result.q ?? {}
+  // Nomor pembeli: prioritas hasil settle; fallback agen (downline) lalu nomor
+  // terdaftar uplink (order agen_id null tak pernah mengisi buyerNohp).
+  let nohp = result.buyerNohp
+  if (!nohp && q.agen_id) nohp = db.findAgenById(q.agen_id)?.nohp
+  if (!nohp && q.ics_user_id) nohp = getIcsDb(config.icsUsersPath).findByIcsUserId(q.ics_user_id)?.wa_nohp
+  if (!nohp) return
   const text = botSettledText(db, result)
-  client.message.send(toJid(result.buyerNohp), text).catch((err) =>
-    logger.warn({ err: err?.message, refid: result.q.refid }, 'bot buyer notify failed')
+  client.message.send(toJid(nohp), text).catch((err) =>
+    logger.warn({ err: err?.message, refid: q.refid }, 'bot buyer notify failed')
   )
 }
 
@@ -223,11 +230,12 @@ function notifyBotBuyer(logger, db, result) {
 export function botSettledText(db, { q, status, reason }) {
   const a = q.agen_id ? db.findAgenById(q.agen_id) : null
   const at = new Date()
+  const tujuan = displayNohp(q.tujuan)
   const detail = status === 'gagal' ? cleanSupplierReason(reason, { forMitra: true }) : ''
   if (a) {
     return formatOrderStatus({
       kode: q.produk_kode,
-      tujuan: q.tujuan,
+      tujuan,
       status,
       detail,
       harga: status === 'gagal' ? null : q.harga_akhir,
@@ -236,14 +244,16 @@ export function botSettledText(db, { q, status, reason }) {
       at,
     })
   }
+  // Uplink: tak ada saldo bot. Pola mendekati tenant tanpa breakdown saldo:
+  // sukses → "KODE.TUJUAN SUKSES. SN/Ref: ... Tanggal ..."; gagal → "GAGAL. alasan. @jam".
   const p = (n) => String(n).padStart(2, '0')
   const jam = `${p(at.getHours())}:${p(at.getMinutes())}`
   const tgl = `${p(at.getDate())}/${p(at.getMonth() + 1)} ${jam}:${p(at.getSeconds())}`
   if (status === 'sukses') {
     const snPart = q.sn ? ` SN/Ref: ${q.sn}` : ''
-    return `${q.produk_kode}.${q.tujuan} SUKSES.${snPart} Tanggal ${tgl}`
+    return `${q.produk_kode}.${tujuan} SUKSES.${snPart} Tanggal ${tgl}`
   }
-  return `${q.produk_kode}.${q.tujuan} GAGAL. ${detail || 'Silakan dicoba kembali nanti.'} @${jam}`
+  return `${q.produk_kode}.${tujuan} GAGAL. ${detail || 'Silakan dicoba kembali nanti.'} @${jam}`
 }
 
 export function startWebhookServer(logger) {
@@ -384,10 +394,12 @@ export async function pollBotPusat(logger) {
     const expired = autoReleaseQueued(db)
     for (const q of expired) {
       const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
-      const a = q.agen_id ? db.findAgenById(q.agen_id) : null
-      if (client && a?.nohp) {
+      if (!client) continue
+      let nohp = q.agen_id ? db.findAgenById(q.agen_id)?.nohp : ''
+      if (!nohp) nohp = icsDb.findByIcsUserId(q.ics_user_id)?.wa_nohp
+      if (nohp) {
         client.message
-          .send(toJid(a.nohp), `${q.produk_kode}.${q.tujuan} dibatalkan, silakan coba lagi nanti.`)
+          .send(toJid(nohp), `${q.produk_kode}.${displayNohp(q.tujuan)} dibatalkan, silakan coba lagi nanti.`)
           .catch(() => {})
       }
     }

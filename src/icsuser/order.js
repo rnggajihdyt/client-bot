@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { config } from '../config.js'
 import { ics } from '../ics.js'
 import { decryptToken } from './tokenStore.js'
@@ -18,10 +17,14 @@ import { insertQueue, getQueue, nextQueued, setQueueStatus, listExpiredQueued } 
 export const LIMIT_RE =
   /Terlalu banyak request transaksi|terlalu\s*banyak\s*request|rate\s*limit|too\s*many\s*requests|429/i
 
+// Refid format ICS: prefix + epoch ms (mis. "ICS1765..."). Bot pakai "BT".
+// Monotonic counter: dua order di ms yang sama tetap unik (tak daur ulang).
+let lastRefMs = 0
 export function newRefId() {
-  const t = Date.now().toString(36).toUpperCase()
-  const r = randomBytes(6).toString('hex').toUpperCase()
-  return `BOT-${t}-${r}`
+  let n = Date.now()
+  if (n <= lastRefMs) n = lastRefMs + 1
+  lastRefMs = n
+  return `BT${n}`
 }
 
 // Rantai senior pembeli: self-first (buyer) s/d root. Markup ber-attribution:
@@ -180,6 +183,9 @@ export function settleBotOrder(db, refid, { status, sn = '', reason = '', suppli
   if (!q || ['settled', 'failed', 'released'].includes(q.status)) return null
 
   let buyerNohp = ''
+  // Notifikasi final ke pembeli: downline → nomor agen (baik sukses maupun gagal).
+  const buyerAgen = q.agen_id ? db.findAgenById(q.agen_id) : null
+  if (buyerAgen) buyerNohp = buyerAgen.nohp
   db.tx(() => {
     if (status === 'sukses') {
       // Potong saldo downline + alokasi komisi + catat profit U.
