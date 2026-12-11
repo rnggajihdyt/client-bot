@@ -766,7 +766,12 @@ async function cmdDepo(ctx) {
     try {
       const res = await listDepositMethods(token)
       const methods = filterDepositMethods(res?.data ?? [])
-      const lines = methods.map((m) => `• ${m.code} — ${m.name}`)
+      const lines = methods.map((m) => {
+        const min = Number(m.min_amount) || 0
+        const max = Number(m.max_amount) || 0
+        const range = min || max ? ` (Rp${formatRupiah(min)}–Rp${formatRupiah(max)})` : ''
+        return `• ${m.code} — ${m.name}${range}`
+      })
       await client.message.send(
         jid,
         pusatReply(`*Metode deposit:*\n${lines.join('\n')}\n\nBuat tiket: DEPO.NOMINAL.METODE`)
@@ -779,16 +784,15 @@ async function cmdDepo(ctx) {
 
   const amount = parseNumber(args[0])
   const method = String(args[1] ?? '').toLowerCase()
-  if (!Number.isInteger(amount) || amount < 1000) {
-    // Penulisan ribuan salah (mis. 10.0000) memecah nominal jadi >1 token
-    // numerik. Beri tahu aturan penulisan, bukan sekadar "minimal".
-    const malformed = args.length >= 2 && /^\d+$/.test(args[0] ?? '') && /^\d+$/.test(args[1] ?? '')
+  // Penulisan ribuan salah (mis. 10.0000) memecah nominal jadi >1 token numerik.
+  const malformed = args.length >= 2 && /^\d+$/.test(args[0] ?? '') && /^\d+$/.test(args[1] ?? '')
+  if (!Number.isInteger(amount) || amount <= 0 || malformed) {
     await client.message.send(
       jid,
       pusatReply(
         malformed
           ? 'Format nominal salah. Titik ribuan harus 3 digit per grup (10.000 / 1.000.000), atau tanpa titik (100000). Contoh: DEPO.10.000.bca'
-          : 'Nominal deposit minimal 1.000, contoh: DEPO.50.000.bca'
+          : 'Nominal deposit tidak valid.'
       )
     )
     return
@@ -799,6 +803,31 @@ async function cmdDepo(ctx) {
   }
   if (DEPRECATED_METHODS.has(method)) {
     await client.message.send(jid, pusatReply('Metode QRIS sudah tidak tersedia. Ketik DEPO untuk daftar metode.'))
+    return
+  }
+
+  // Aturan nominal mengikuti ICS: global min Rp1.000 + min_amount/max_amount
+  // per metode bank (dikirim /bot/deposit/methods). Jangan hardcode batas.
+  let def
+  try {
+    const res = await listDepositMethods(token)
+    def = filterDepositMethods(res?.data ?? []).find((m) => String(m.code ?? '').toLowerCase() === method)
+  } catch (err) {
+    await client.message.send(jid, pusatReply(`Gagal ambil metode deposit: ${err.message}`))
+    return
+  }
+  if (!def) {
+    await client.message.send(jid, pusatReply('Metode deposit tidak tersedia. Ketik DEPO untuk daftar metode.'))
+    return
+  }
+  const min = Math.max(1000, Number(def.min_amount) || 0)
+  const max = Number(def.max_amount) || 0
+  if (amount < min) {
+    await client.message.send(jid, pusatReply(`Nominal minimal deposit ${method} Rp${formatRupiah(min)}.`))
+    return
+  }
+  if (max > 0 && amount > max) {
+    await client.message.send(jid, pusatReply(`Nominal maksimal deposit ${method} Rp${formatRupiah(max)}.`))
     return
   }
   try {
