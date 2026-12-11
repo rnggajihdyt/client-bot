@@ -7,10 +7,10 @@ import { config } from '../config.js'
 import { ics } from '../ics.js'
 import { ensureBotSchema } from './ledger.js'
 
-export function newDepositRefid() {
-  const t = Date.now().toString(36).toUpperCase()
-  const r = randomBytes(6).toString('hex').toUpperCase()
-  return `DEP-${t}-${r}`
+export function newDepositRefid(bankCode = 'DEP') {
+  const code = String(bankCode).replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6) || 'DEP'
+  const r = randomBytes(4).toString('hex').toUpperCase()
+  return `${code}-${r}`
 }
 
 export function listDepositMethods(token) {
@@ -26,7 +26,7 @@ export function listBankDepositMethods(token) {
 // Buat tiket deposit atas nama uplink. `method` dari /bot/deposit/methods.
 export async function createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method }) {
   ensureBotSchema(db)
-  const refid = newDepositRefid()
+  const refid = newDepositRefid(method)
   const res = await ics.bot.createDeposit(config.icsBaseUrl, token, {
     method,
     amount,
