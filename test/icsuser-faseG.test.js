@@ -57,3 +57,12 @@ test('refid tak dikenal ditolak', () => {
   const r = confirmDeposit(db, { refid: 'NOPE', amount: 1, status: 'success' })
   assert.equal(r.ok, false)
 })
+
+test('deposit uplink (agen_id 0) tidak mengkredit saldo bot', () => {
+  seedTicket('DEP-UP', 25000, 0)
+  const before = db.findAgenById(d1.id).saldo
+  const r = confirmDeposit(db, { refid: 'DEP-UP', amount: 25000, status: 'success' })
+  assert.equal(r.ok, true)
+  assert.equal(r.credit, 25000) // tercatat masuk (saldo ICS U), tapi...
+  assert.equal(db.findAgenById(d1.id).saldo, before) // ...saldo bot downline tak berubah
+})

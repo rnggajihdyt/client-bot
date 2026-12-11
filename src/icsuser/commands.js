@@ -728,9 +728,10 @@ async function cmdTnoHno(ctx, action) {
   await client.message.send(jid, pusatReply(`Nomor ${displayNohp(nohp)} dihapus.`))
 }
 
-// ================= DEPO (deposit downline atas nama uplink) =================
+// ================= DEPO (deposit downline/uplink atas nama uplink) =================
 // DEPO → daftar metode; DEPO.NOMINAL.METODE → buat tiket atas nama uplink.
-// Uang masuk rekening owner, saldo ICS U + saldo bot downline bertambah.
+// Uang masuk rekening owner. Downline: saldo ICS U + saldo bot downline bertambah.
+// Uplink: hanya saldo ICS U bertambah (tanpa kredit saldo bot).
 async function cmdDepo(ctx) {
   const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
@@ -747,11 +748,10 @@ async function cmdDepo(ctx) {
     await client.message.send(jid, pusatReply('Hubungi owner ICS'))
     return
   }
-  // Downline pemilik saldo yang dikredit; uplink deposit hanya lewat web ICS.
-  if (pusatIdentity.kind !== 'downline') {
-    await client.message.send(jid, pusatReply('Deposit uplink hanya via web. Gunakan dashboard ICS untuk top-up saldo.'))
-    return
-  }
+  // Uplink: deposit lewat bot, uang masuk rekening owner, saldo ICS U bertambah
+  // langsung (tanpa kredit saldo bot). `agen_id = 0` = penanda uplink (kolom
+  // NOT NULL); confirmDeposit tak mengkredit saldo bot saat agen_id falsy.
+  const agenId = pusatIdentity.kind === 'downline' ? pusatIdentity.agen.id : 0
 
   if (!args.length) {
     try {
@@ -778,7 +778,6 @@ async function cmdDepo(ctx) {
     await client.message.send(jid, pusatReply('Gunakan format: DEPO.NOMINAL.METODE'))
     return
   }
-  const agenId = pusatIdentity.agen.id
   try {
     const d = await createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method })
     const lines = [

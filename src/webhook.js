@@ -168,14 +168,23 @@ export function handleBotDepositWebhook(logger, { raw, secret }) {
 function notifyDeposit(logger, db, r) {
   const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
   if (!client) return
-  const a = r.ticket ? db.findAgenById(r.ticket.agen_id) : null
-  if (a?.nohp) client.message.send(toJid(a.nohp), `Deposit masuk ${formatRupiah(r.credit)}, saldo Anda bertambah.`).catch(() => {})
+  const t = r.ticket
+  const ok = Number(r.credit) > 0
+  const a = t?.agen_id ? db.findAgenById(t.agen_id) : null
+  if (a?.nohp) {
+    const text = ok ? `Deposit masuk ${formatRupiah(r.credit)}, saldo Anda bertambah.` : `Deposit ${t?.refid} gagal.`
+    client.message.send(toJid(a.nohp), text).catch(() => {})
+  }
+  // Uplink: deposit bot tanpa agen → saldo ICS U bertambah, bukan saldo bot.
   const icsDb = getIcsDb(config.icsUsersPath)
-  const u = icsDb.findByIcsUserId?.(r.ticket?.ics_user_id)
+  const u = icsDb.findByIcsUserId?.(t?.ics_user_id)
   if (u?.wa_nohp) {
-    client.message
-      .send(toJid(u.wa_nohp), `Deposit ${r.ticket.refid} masuk ${formatRupiah(r.credit)}. Saldo bot mitra ${a?.kode ?? ''} bertambah.`)
-      .catch(() => {})
+    const text = ok
+      ? a
+        ? `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo bot mitra ${a.kode} bertambah.`
+        : `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo ICS Anda bertambah.`
+      : `Deposit ${t?.refid} gagal.`
+    client.message.send(toJid(u.wa_nohp), text).catch(() => {})
   }
 }
 

@@ -67,7 +67,7 @@ export function confirmDeposit(db, { refid, amount, status, now = () => Date.now
     db.raw
       .prepare(`INSERT INTO deposit_seen (refid, ics_user_id, agen_id, amount, status, handled_at) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(String(refid), String(info.ics_user_id), info.agen_id, credit, sukses ? 'success' : 'failed', new Date(now()).toISOString())
-    if (sukses && credit > 0) {
+    if (sukses && credit > 0 && info.agen_id) {
       const a = db.findAgenById(info.agen_id)
       if (a) {
         const saldoAkhir = a.saldo + credit
