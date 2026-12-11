@@ -28,6 +28,8 @@ import {
 import { wdSettings, requestWithdraw, rekeningOrLast } from './withdraw.js'
 import { placeBotOrder } from './order.js'
 import { parseOrderBatch } from '../commands/supplier.js'
+import { getQueue } from './queue.js'
+import { formatOrderStatus, cleanSupplierReason } from '../orders.js'
 import { createBotDeposit, listDepositMethods } from './deposit.js'
 import { pusatReplyText } from './notify.js'
 import { parseRange } from '../report.js'
@@ -513,6 +515,9 @@ async function cmdRek(ctx) {
 
 // ================= BELI =================
 // Kirim satu order kubu pengguna ke ICS lewat placeBotOrder lalu balas status.
+// Format balasan disamakan dg kubu penyewa (formatOrderStatus): pending → "akan
+// diproses @jam. Sisa Saldo ...", sukses → "SUKSES. SN/Ref ... Tanggal ...",
+// gagal → "GAGAL. alasan. Sal ... @jam". SN/saldo akhir dibaca dari queue.
 async function submitBotOrder(ctx, kodeRaw, tujuanRaw) {
   const { client, event, db, icsDb, pusatIdentity, pusatReply } = ctx
   const jid = event.key.remoteJid
@@ -541,24 +546,33 @@ async function submitBotOrder(ctx, kodeRaw, tujuanRaw) {
     await client.message.send(jid, pusatReply(r.reply || 'Transaksi gagal diproses'))
     return
   }
+  const q = r.refid ? getQueue(db, r.refid) : null
+  const at = new Date()
+  const prod = icsDb?.getBotKatalog?.(kode)
+  // Harga efektif: downline harga akhir (termasuk markup), uplink = modal bot.
+  const harga = q ? (buyer.kind === 'downline' ? q.harga_akhir : q.modal_bot) : 0
+  // Saldo akhir: downline dari saldo bot (sudah kena hold/refund), uplink saldo ICS.
+  const saldo = buyer.kind === 'downline' ? availableSaldo(db, buyer.agen.id) : await saldoIcs(pusatIdentity)
+  const tujuanDisp = displayNohp(tujuan)
+
   if (r.immediate === 'success') {
-    if (buyer.kind === 'downline') {
-      await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} SUKSES. Saldo Anda ${formatRupiah(availableSaldo(db, buyer.agen.id))}`))
-    } else {
-      await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} SUKSES.`))
-    }
+    const text = formatOrderStatus({ kode, tujuan: tujuanDisp, status: 'sukses', sn: q?.sn || '', harga, saldo, at })
+    await client.message.send(jid, pusatReply(text))
     return
   }
   if (r.immediate === 'failed') {
-    await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} GAGAL. ${r.reply || 'Silakan dicoba kembali nanti.'}`))
+    const detail = cleanSupplierReason(r.reply, { forMitra: buyer.kind !== 'uplink' })
+    const text = formatOrderStatus({ nama: prod?.nama, kode, tujuan: tujuanDisp, status: 'gagal', detail, saldo, at })
+    await client.message.send(jid, pusatReply(text))
     return
   }
   if (r.limit) {
-    await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} antrean penuh, akan diproses otomatis.`))
+    await client.message.send(jid, pusatReply(`${kode}.${tujuanDisp} antrean penuh, akan diproses otomatis.`))
     return
   }
-  // pending / queued
-  await client.message.send(jid, pusatReply(`${kode}.${displayNohp(tujuan)} sedang diproses, mohon tunggu.`))
+  // pending / queued — finalisasi via webhook/poll. Reply proses seperti tenant.
+  const text = formatOrderStatus({ kode, tujuan: tujuanDisp, status: 'proses', idTrx: r.refid, harga, saldo, at })
+  await client.message.send(jid, pusatReply(text))
 }
 
 async function cmdBeli(ctx) {

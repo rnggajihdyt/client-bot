@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto'
 import { openDb } from './db.js'
-import { finalize, settledText } from './orders.js'
+import { finalize, settledText, formatOrderStatus, cleanSupplierReason } from './orders.js'
 import { ics } from './ics.js'
 import { config, sessionPath } from './config.js'
 import { expireTickets } from './commands/deposit.js'
@@ -217,20 +217,33 @@ function notifyBotBuyer(logger, db, result) {
   )
 }
 
-// Teks finalisasi bot pusat, format sama kubu penyewa (formatOrderStatus via
-// settledText tidak dipakai karena baris bot tak punya produk_nama/agen).
+// Teks finalisasi bot pusat. Downline pakai format uang sama persis kubu penyewa
+// (formatOrderStatus): breakdown saldo + SN + Tanggal. Uplink tak punya saldo bot
+// (bayar dari saldo ICS), jadi baris tanpa breakdown saldo.
 export function botSettledText(db, { q, status, reason }) {
   const a = q.agen_id ? db.findAgenById(q.agen_id) : null
-  const saldo = a?.saldo ?? 0
   const at = new Date()
+  const detail = status === 'gagal' ? cleanSupplierReason(reason, { forMitra: true }) : ''
+  if (a) {
+    return formatOrderStatus({
+      kode: q.produk_kode,
+      tujuan: q.tujuan,
+      status,
+      detail,
+      harga: status === 'gagal' ? null : q.harga_akhir,
+      sn: q.sn || '',
+      saldo: a.saldo,
+      at,
+    })
+  }
   const p = (n) => String(n).padStart(2, '0')
   const jam = `${p(at.getHours())}:${p(at.getMinutes())}`
   const tgl = `${p(at.getDate())}/${p(at.getMonth() + 1)} ${jam}:${p(at.getSeconds())}`
   if (status === 'sukses') {
     const snPart = q.sn ? ` SN/Ref: ${q.sn}` : ''
-    return `${q.produk_kode}.${q.tujuan} SUKSES.${snPart} Saldo Anda ${formatRupiah(saldo)} Tanggal ${tgl}`
+    return `${q.produk_kode}.${q.tujuan} SUKSES.${snPart} Tanggal ${tgl}`
   }
-  return `${q.produk_kode}.${q.tujuan} GAGAL. ${reason ? reason : 'Silakan dicoba kembali nanti.'} Sal ${formatRupiah(saldo)} @${jam}`
+  return `${q.produk_kode}.${q.tujuan} GAGAL. ${detail || 'Silakan dicoba kembali nanti.'} @${jam}`
 }
 
 export function startWebhookServer(logger) {
