@@ -17,6 +17,12 @@ export function listDepositMethods(token) {
   return ics.bot.depositMethods(config.icsBaseUrl, token)
 }
 
+// Metode bank penuh (termasuk min_amount/max_amount). `/deposit/methods` hanya
+// mengirim {code,name,type}; `/deposit/bank-methods` mengirim publicMethod utuh.
+export function listBankDepositMethods(token) {
+  return ics.bot.depositBankMethods(config.icsBaseUrl, token)
+}
+
 // Buat tiket deposit atas nama uplink. `method` dari /bot/deposit/methods.
 export async function createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method }) {
   ensureBotSchema(db)

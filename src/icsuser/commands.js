@@ -30,7 +30,7 @@ import { placeBotOrder } from './order.js'
 import { parseOrderBatch } from '../commands/supplier.js'
 import { getQueue } from './queue.js'
 import { formatOrderStatus, cleanSupplierReason } from '../orders.js'
-import { createBotDeposit, listDepositMethods } from './deposit.js'
+import { createBotDeposit, listBankDepositMethods } from './deposit.js'
 import { pusatReplyText } from './notify.js'
 import { parseRange } from '../report.js'
 
@@ -741,6 +741,9 @@ function filterDepositMethods(methods) {
 // DEPO → daftar metode; DEPO.NOMINAL.METODE → buat tiket atas nama uplink.
 // Uang masuk rekening owner. Downline: saldo ICS U + saldo bot downline bertambah.
 // Uplink: hanya saldo ICS U bertambah (tanpa kredit saldo bot).
+//
+// Nominal & daftar metode mengikuti aturan ICS. `/bot/deposit/methods` hanya
+// memberi {code,name,type}; rentang min/max nominal ada di `/bot/deposit/bank-methods`.
 async function cmdDepo(ctx) {
   const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
@@ -764,7 +767,7 @@ async function cmdDepo(ctx) {
 
   if (!args.length) {
     try {
-      const res = await listDepositMethods(token)
+      const res = await listBankDepositMethods(token)
       const methods = filterDepositMethods(res?.data ?? [])
       const lines = methods.map((m) => {
         const min = Number(m.min_amount) || 0
@@ -810,7 +813,7 @@ async function cmdDepo(ctx) {
   // per metode bank (dikirim /bot/deposit/methods). Jangan hardcode batas.
   let def
   try {
-    const res = await listDepositMethods(token)
+    const res = await listBankDepositMethods(token)
     def = filterDepositMethods(res?.data ?? []).find((m) => String(m.code ?? '').toLowerCase() === method)
   } catch (err) {
     await client.message.send(jid, pusatReply(`Gagal ambil metode deposit: ${err.message}`))
