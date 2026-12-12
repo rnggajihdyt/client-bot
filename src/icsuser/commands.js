@@ -738,8 +738,10 @@ function filterDepositMethods(methods) {
 }
 
 // ================= BATALDEPO (batalkan tiket deposit pending) =================
-// BATALDEPO.REFID → batalkan tiket di ICS (status unpaid → failed) + tandai di
-// bot. Guard deposit satu-aktif hanya lepas setelah ini sukses.
+// BATAL.DEPO / BATALDEPO / BATAL.DEPO.<nomor|refid> → batalkan tiket di ICS
+// (status unpaid → failed) + tandai di bot. Guard deposit satu-aktif hanya
+// lepas setelah ini sukses. Tanpa arg: batalkan satu-satunya pending, atau
+// tampilkan daftar untuk dipilih.
 async function cmdBatalDepo(ctx) {
   const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
@@ -756,10 +758,43 @@ async function cmdBatalDepo(ctx) {
     return
   }
 
-  const refid = String(args[0] ?? '').trim()
-  if (!refid) {
-    await client.message.send(jid, pusatReply('Gunakan format: BATALDEPO.REFID'))
+  // Alias: BATAL.DEPO / BATALDEPO. Arg opsional: nomor urut (1..n) atau refid.
+  const rest = [...args]
+  if (String(rest[0] ?? '').toLowerCase() === 'depo' || String(rest[0] ?? '').toLowerCase() === 'deposit') rest.shift()
+  const arg = String(rest[0] ?? '').trim()
+  const isDownline = pusatIdentity.kind === 'downline'
+  const ownerAgenId = isDownline ? pusatIdentity.agen.id : 0
+
+  // Tiket pending milik pemilik ini (untuk resolusi nomor pintas).
+  const pending = listPendingDeposits(db, ownerAgenId)
+  if (!pending.length) {
+    await client.message.send(jid, pusatReply('Tidak ada deposit menunggu pembayaran.'))
     return
+  }
+
+  // Resolusi refid: arg bisa refid utuh ATAU nomor urut (1..n). Tanpa arg,
+  // kalau cuma 1 pending langsung pakai itu; kalau lebih, tampilkan pilihan.
+  let refid = arg
+  if (!refid) {
+    if (pending.length === 1) {
+      refid = pending[0].refid
+    } else {
+      const list = pending
+        .map((t, i) => `${i + 1}. ${t.refid} ${formatRupiah(t.transfer_amount)}${t.expires_at ? ` (s/d ${formatWib(t.expires_at)})` : ''}`)
+        .join('\n')
+      await client.message.send(
+        jid,
+        pusatReply(`Pilih tiket yang dibatalkan:\n${list}\n\nKetik: BATAL.DEPO.<nomor>`)
+      )
+      return
+    }
+  } else if (/^\d+$/.test(arg)) {
+    const hit = pending[Number(arg) - 1]
+    if (!hit) {
+      await client.message.send(jid, pusatReply(`Nomor tiket ${arg} tidak ditemukan.`))
+      return
+    }
+    refid = hit.refid
   }
 
   // Cek keberadaan pemilik tiket dulu (di luar lock) untuk menentukan kunci;
@@ -903,7 +938,7 @@ async function cmdDepo(ctx) {
         jid,
         pusatReply(
           `Masih ada deposit menunggu pembayaran:\n${list}\n\n` +
-            'Lunasi transfer tersebut, atau batalkan dulu dengan: BATALDEPO.REFID\n' +
+            'Lunasi transfer tersebut, atau batalkan dulu dengan: BATAL.DEPO\n' +
             'Setelah lunas/batal, buat deposit baru.'
         )
       )
@@ -945,7 +980,7 @@ function pusatFormats(kind) {
   const format2 = [
     '*FORMAT 2 (DEPOSIT & TAMBAH AGEN)*',
     '• Deposit : DEPO.NOMINAL.METODE',
-    '• Batalkan Deposit : BATALDEPO.REFID',
+    '• Batalkan Deposit : BATAL.DEPO',
     '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
@@ -1003,6 +1038,7 @@ const HANDLERS = {
   lno: cmdLno,
   depo: cmdDepo,
   bataldepo: cmdBatalDepo,
+  batal: cmdBatalDepo,
   all: (ctx) => cmdMenu(ctx, 'all'),
   format: (ctx) => cmdMenu(ctx, 'format'),
   menu: (ctx) => cmdMenu(ctx, 'format'),
