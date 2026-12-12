@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs'
 import { config } from './config.js'
-import { parseCommand, extractText, markRead, senderNumbers, normalizeNohp, displayNohp } from './utils.js'
+import { parseCommand, extractText, markRead, senderNumbers, normalizeNohp, displayNohp, toJid } from './utils.js'
 import { getCommand, unknownCommandText } from './commands/registry.js'
 import { getPrefix } from './settings.js'
 import { parsePpob } from './parse.js'
@@ -433,7 +433,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         // Kirim dari klien sesi pusat (seperti webhook yang terbukti jalan);
         // sesi yang menerima KTARIK/BTARIK bisa beda nomor, notif tak sampai.
         const sendClient = globalThis.__waRuntime?.clients?.get?.(config.sessionId) ?? client
-        const jids = [u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id)]
+        // Target: semua nomor uplink (utama + paralel) + nomor sender aktif.
+        // Sender aktif dijamin sampai walau wa_nohp menyimpan nomor lama/yang
+        // tidak lagi dipakai berdialog.
+        const senders = senderNumbers(event).filter((n) => !!n)
+        const jids = [...new Set([u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id), ...senders])]
           .filter(Boolean)
           .map((n) => toJid(n))
         for (const nj of jids) await safeSend(sendClient, nj, text, undefined, log)
