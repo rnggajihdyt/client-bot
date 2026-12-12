@@ -413,7 +413,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     const args = parsed.args
 
     if (parsed.cmd === 'ktarik' || parsed.cmd === 'btarik') {
-      const id = args[0]
+      const id = String(args[0] ?? '').toUpperCase()
       if (!id) return reply(`Gunakan format: ${parsed.cmd.toUpperCase()}.IDTARIK`)
       const row = getTarik(db, id)
       if (!row) return reply('Ajuan tarik tidak ditemukan')

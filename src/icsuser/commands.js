@@ -781,7 +781,7 @@ async function cmdBatalDepo(ctx) {
   // Alias: BATAL.DEPO / BATALDEPO. Arg opsional: nomor urut (1..n) atau refid.
   const rest = [...args]
   if (String(rest[0] ?? '').toLowerCase() === 'depo' || String(rest[0] ?? '').toLowerCase() === 'deposit') rest.shift()
-  const arg = String(rest[0] ?? '').trim()
+  const arg = String(rest[0] ?? '').trim().toUpperCase()
   const isDownline = pusatIdentity.kind === 'downline'
   const ownerAgenId = isDownline ? pusatIdentity.agen.id : 0
 
