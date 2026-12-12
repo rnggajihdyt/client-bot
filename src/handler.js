@@ -430,14 +430,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           parsed.cmd === 'ktarik'
             ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}.`
             : `Ajuan tarik ${row.id_tarik} (Rp${formatRupiah(row.nominal)} ke ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}) ditolak owner. Silakan ajukan ulang.`
-        // Kirim dari klien sesi pusat (seperti webhook yang terbukti jalan);
-        // sesi yang menerima KTARIK/BTARIK bisa beda nomor, notif tak sampai.
+        // Kirim dari klien sesi pusat (seperti webhook yang terbukti jalan).
         const sendClient = globalThis.__waRuntime?.clients?.get?.(config.sessionId) ?? client
-        // Target: semua nomor uplink (utama + paralel) + nomor sender aktif.
-        // Sender aktif dijamin sampai walau wa_nohp menyimpan nomor lama/yang
-        // tidak lagi dipakai berdialog.
-        const senders = senderNumbers(event).filter((n) => !!n)
-        const jids = [...new Set([u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id), ...senders])]
+        // Target: nomor uplink (utama + paralel). Nomor owner yang mengetik
+        // KTARIK/BTARIK sengaja tidak dipakai — owner sudah dapat balasan sendiri.
+        const jids = [...new Set([u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id)])]
           .filter(Boolean)
           .map((n) => toJid(n))
         for (const nj of jids) await safeSend(sendClient, nj, text, undefined, log)
