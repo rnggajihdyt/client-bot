@@ -430,10 +430,13 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           parsed.cmd === 'ktarik'
             ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}.`
             : `Ajuan tarik ${row.id_tarik} (Rp${formatRupiah(row.nominal)} ke ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}) ditolak owner. Silakan ajukan ulang.`
+        // Kirim dari klien sesi pusat (seperti webhook yang terbukti jalan);
+        // sesi yang menerima KTARIK/BTARIK bisa beda nomor, notif tak sampai.
+        const sendClient = globalThis.__waRuntime?.clients?.get?.(config.sessionId) ?? client
         const jids = [u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id)]
           .filter(Boolean)
           .map((n) => toJid(n))
-        for (const nj of jids) await safeSend(client, nj, text, undefined, log)
+        for (const nj of jids) await safeSend(sendClient, nj, text, undefined, log)
       }
       return
     }
