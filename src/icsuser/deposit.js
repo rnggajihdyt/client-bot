@@ -24,6 +24,33 @@ export function listDepositMethods(token) {
   return ics.bot.depositMethods(config.icsBaseUrl, token)
 }
 
+// Batalkan tiket deposit bank yang masih unpaid di ICS. Bot menandai tiketnya
+// failed sesudahnya agar guard deposit berikutnya tidak memblokir.
+export function cancelBankDeposit(token, refid) {
+  return ics.bot.cancelBankDeposit(config.icsBaseUrl, token, refid)
+}
+
+// Tiket deposit pending milik satu akun ICS. Guard: satu deposit aktif per akun,
+// supaya kode unik/nominal transfer tak tertukar antar tiket. Tiket yang sudah
+// lewat `expires_at` diabaikan (ICS akan menandainya failed sendiri).
+export function listPendingDeposits(db, icsUserId, { now = () => Date.now() } = {}) {
+  ensureBotSchema(db)
+  const rows = db.raw
+    .prepare(`SELECT * FROM deposit_ticket WHERE status = 'pending' AND ics_user_id = ? ORDER BY created_at`)
+    .all(String(icsUserId))
+  const t = now()
+  return rows.filter((r) => {
+    const exp = Date.parse(r.expires_at)
+    return Number.isNaN(exp) || exp > t
+  })
+}
+
+// Tandai tiket failed di sisi bot (setelah ICS membatalkan / expired).
+export function markDepositFailed(db, refid) {
+  ensureBotSchema(db)
+  db.raw.prepare(`UPDATE deposit_ticket SET status = 'failed' WHERE refid = ? AND status = 'pending'`).run(String(refid))
+}
+
 // Metode bank penuh (termasuk min_amount/max_amount). `/deposit/methods` hanya
 // mengirim {code,name,type}; `/deposit/bank-methods` mengirim publicMethod utuh.
 export function listBankDepositMethods(token) {

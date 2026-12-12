@@ -66,3 +66,34 @@ test('deposit uplink (agen_id 0) tidak mengkredit saldo bot', () => {
   assert.equal(r.credit, 25000) // tercatat masuk (saldo ICS U), tapi...
   assert.equal(db.findAgenById(d1.id).saldo, before) // ...saldo bot downline tak berubah
 })
+
+test('listPendingDeposits: hanya pending yang belum kedaluwarsa, per akun ICS', async () => {
+  const { listPendingDeposits } = await import('../src/icsuser/deposit.js')
+  seedTicket('DEP-P1', 11000, 0)
+  db.raw.prepare(`UPDATE deposit_ticket SET expires_at = '' WHERE refid = 'DEP-P1'`).run()
+  // tiket tanpa expires_at dianggap masih hidup
+  let rows = listPendingDeposits(db, 'U1')
+  assert.ok(rows.some((r) => r.refid === 'DEP-P1'))
+  // akun lain tak melihatnya
+  assert.equal(listPendingDeposits(db, 'U9').length, 0)
+
+  // tiket kedaluwarsa diabaikan (expires_at sudah lewat)
+  seedTicket('DEP-P2', 12000, 0)
+  db.raw.prepare(`UPDATE deposit_ticket SET expires_at = ? WHERE refid = 'DEP-P2'`).run(
+    new Date(Date.now() - 60_000).toISOString()
+  )
+  rows = listPendingDeposits(db, 'U1')
+  assert.ok(rows.some((r) => r.refid === 'DEP-P1'))
+  assert.ok(!rows.some((r) => r.refid === 'DEP-P2'))
+
+  // tiket yang sudah success tak dihitung pending
+  assert.ok(!rows.some((r) => r.refid === 'DEP-A'))
+})
+
+test('markDepositFailed menutup tiket pending', async () => {
+  const { markDepositFailed } = await import('../src/icsuser/deposit.js')
+  seedTicket('DEP-CANCEL', 13000, 0)
+  markDepositFailed(db, 'DEP-CANCEL')
+  const row = db.raw.prepare(`SELECT status FROM deposit_ticket WHERE refid = 'DEP-CANCEL'`).get()
+  assert.equal(row.status, 'failed')
+})

@@ -67,6 +67,8 @@ export const ics = {
       call(baseUrl, token, '/api/bot/deposit', { method: 'POST', body }),
     depositStatus: (baseUrl, token, refId) =>
       call(baseUrl, token, `/api/bot/deposit/${encodeURIComponent(refId)}`),
+    cancelBankDeposit: (baseUrl, token, refId) =>
+      call(baseUrl, token, `/api/bot/deposit/bank/${encodeURIComponent(refId)}/cancel`, { method: 'POST' }),
     deposits: (baseUrl, token) => call(baseUrl, token, '/api/bot/deposits'),
   },
 }

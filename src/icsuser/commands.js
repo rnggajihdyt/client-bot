@@ -30,7 +30,7 @@ import { placeBotOrder } from './order.js'
 import { parseOrderBatch } from '../commands/supplier.js'
 import { getQueue } from './queue.js'
 import { formatOrderStatus, cleanSupplierReason } from '../orders.js'
-import { createBotDeposit, listBankDepositMethods } from './deposit.js'
+import { createBotDeposit, listBankDepositMethods, listPendingDeposits, cancelBankDeposit, markDepositFailed } from './deposit.js'
 import { pusatReplyText } from './notify.js'
 import { parseRange } from '../report.js'
 
@@ -737,6 +737,56 @@ function filterDepositMethods(methods) {
   )
 }
 
+// ================= BATALDEPO (batalkan tiket deposit pending) =================
+// BATALDEPO.REFID → batalkan tiket di ICS (status unpaid → failed) + tandai di
+// bot. Guard deposit satu-aktif hanya lepas setelah ini sukses.
+async function cmdBatalDepo(ctx) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+
+  let uplink
+  if (pusatIdentity.kind === 'uplink') {
+    uplink = pusatIdentity.user
+  } else {
+    uplink = icsDb.findByIcsUserId(findUplinkIdByAgen(db, pusatIdentity.agen.id))
+  }
+  const token = uplink?.token_ref ? decryptToken(uplink.token_ref) : ''
+  if (!token) {
+    await client.message.send(jid, pusatReply('Hubungi owner ICS'))
+    return
+  }
+
+  const refid = String(args[0] ?? '').trim()
+  if (!refid) {
+    await client.message.send(jid, pusatReply('Gunakan format: BATALDEPO.REFID'))
+    return
+  }
+
+  // Cek tiket ini milik kubu ini & masih pending. Downline hanya boleh
+  // membatalkan tiketnya sendiri; uplink boleh membatalkan tiket mana pun di
+  // kubunya (termasuk milik downline) agar guard satu-deposit bisa dilepas.
+  const isDownline = pusatIdentity.kind === 'downline'
+  const mine = isDownline
+    ? db.raw
+        .prepare(`SELECT * FROM deposit_ticket WHERE refid = ? AND ics_user_id = ? AND agen_id = ? AND status = 'pending'`)
+        .get(refid, String(uplink.ics_user_id), pusatIdentity.agen.id)
+    : db.raw
+        .prepare(`SELECT * FROM deposit_ticket WHERE refid = ? AND ics_user_id = ? AND status = 'pending'`)
+        .get(refid, String(uplink.ics_user_id))
+  if (!mine) {
+    await client.message.send(jid, pusatReply(`Tiket ${refid} tidak ditemukan atau sudah tidak pending.`))
+    return
+  }
+
+  try {
+    await cancelBankDeposit(token, refid)
+    markDepositFailed(db, refid)
+    await client.message.send(jid, pusatReply(`Tiket deposit ${refid} dibatalkan.`))
+  } catch (err) {
+    await client.message.send(jid, pusatReply(`Gagal batalkan tiket: ${err.message}`))
+  }
+}
+
 // ================= DEPO (deposit downline/uplink atas nama uplink) =================
 // DEPO → daftar metode; DEPO.NOMINAL.METODE → buat tiket atas nama uplink.
 // Uang masuk rekening owner. Downline: saldo ICS U + saldo bot downline bertambah.
@@ -833,6 +883,26 @@ async function cmdDepo(ctx) {
     await client.message.send(jid, pusatReply(`Nominal maksimal deposit ${method} Rp${formatRupiah(max)}.`))
     return
   }
+
+  // Satu deposit aktif per akun ICS: tiket transfer memakai nominal + kode unik,
+  // dua tiket bersamaan membuat pembayaran mudah tertukar. Minta lunasi atau
+  // batalkan dulu.
+  const pending = listPendingDeposits(db, uplink.ics_user_id)
+  if (pending.length) {
+    const list = pending
+      .map((t) => `• ${t.refid} ${formatRupiah(t.transfer_amount)}${t.expires_at ? ` (s/d ${formatWib(t.expires_at)})` : ''}`)
+      .join('\n')
+    await client.message.send(
+      jid,
+      pusatReply(
+        `Masih ada deposit menunggu pembayaran:\n${list}\n\n` +
+          'Lunasi transfer tersebut, atau batalkan dulu dengan: BATALDEPO.REFID\n' +
+          'Setelah lunas/batal, buat deposit baru.'
+      )
+    )
+    return
+  }
+
   try {
     const d = await createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method })
     const lines = [
@@ -867,6 +937,7 @@ function pusatFormats(kind) {
   const format2 = [
     '*FORMAT 2 (DEPOSIT & TAMBAH AGEN)*',
     '• Deposit : DEPO.NOMINAL.METODE',
+    '• Batalkan Deposit : BATALDEPO.REFID',
     '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
@@ -923,6 +994,7 @@ const HANDLERS = {
   hno: (ctx) => cmdTnoHno(ctx, 'HNO'),
   lno: cmdLno,
   depo: cmdDepo,
+  bataldepo: cmdBatalDepo,
   all: (ctx) => cmdMenu(ctx, 'all'),
   format: (ctx) => cmdMenu(ctx, 'format'),
   menu: (ctx) => cmdMenu(ctx, 'format'),
