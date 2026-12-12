@@ -645,6 +645,7 @@ async function cmdTarik(ctx) {
     await client.message.send(jid, pusatReply(r.error || 'Ajuan tarik gagal'))
     return
   }
+  const rekLabel = `${r.norek}${r.bank ? ` (${r.bank.toUpperCase()})` : ''}`
   await client.message.send(
     jid,
     pusatReply(
@@ -652,12 +653,13 @@ async function cmdTarik(ctx) {
         `Nominal: ${formatRupiah(r.nominal)}\n` +
         `Biaya: ${formatRupiah(r.fee)}\n` +
         `Diterima: ${formatRupiah(r.net)}\n` +
-        `Rekening: ${r.bank ? `${r.bank.toUpperCase()} ` : ''}${r.norek}\n` +
+        `Rekening: ${rekLabel}\n` +
         `Diproses owner, ajuan kedaluwarsa otomatis bila tak diproses.`
     )
   )
   // Tiket ke owner pusat (nomor OWNERS). Tanpa webhook runtime → tetap tercatat.
-  await notifyOwner(ctx, `TARIK ${r.idTarik}\nUplink: ${uid} (${pusatIdentity.user.nama || '-'})\nNominal: ${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)}\nRek: ${r.bank ? `${r.bank.toUpperCase()} ` : ''}${r.norek}\nKonfirmasi: KTARIK.${r.idTarik} / BTARIK.${r.idTarik}`)
+  const kodeReseller = pusatIdentity.user.kode_reseller || `ID${uid}`
+  await notifyOwner(ctx, `TARIK ${r.idTarik}\nUplink: ${kodeReseller} (${pusatIdentity.user.nama || '-'})\nNominal: ${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)}\nRek: ${rekLabel}\nKonfirmasi: KTARIK.${r.idTarik} / BTARIK.${r.idTarik}`)
 }
 
 // Kirim teks ke semua nomor OWNERS (owner pusat) lewat runtime WA pusat.

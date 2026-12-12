@@ -60,7 +60,7 @@ export function requestWithdraw(db, { icsUserId, nominal, bank = '', norek, now 
       )
       .run(idTarik, String(icsUserId), n, fee, net, bank, norek, new Date(at).toISOString(), new Date(at + expireMs).toISOString())
     saveRekening(db, icsUserId, { bank, norek })
-    return { ok: true, idTarik, nominal: n, fee, net, norek }
+    return { ok: true, idTarik, nominal: n, fee, net, norek, bank }
   })
 }
 
