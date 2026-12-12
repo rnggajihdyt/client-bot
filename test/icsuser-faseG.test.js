@@ -97,3 +97,26 @@ test('markDepositFailed menutup tiket pending', async () => {
   const row = db.raw.prepare(`SELECT status FROM deposit_ticket WHERE refid = 'DEP-CANCEL'`).get()
   assert.equal(row.status, 'failed')
 })
+
+test('withDepositLock menserialkan guard+create per akun (race dua DEPO)', async () => {
+  const { withDepositLock } = await import('../src/icsuser/deposit.js')
+  // Simulasi dua request bersamaan untuk akun yang sama. Fungsi mengambil
+  // giliran secara serial: yang kedua baru melihat tiket buatan yang pertama.
+  const log = []
+  const fakeCreate = async (tag) => {
+    await new Promise((r) => setTimeout(r, 10))
+    log.push(`create:${tag}`)
+  }
+  const fakeGuard = (tag) => {
+    // guard melihat log sebagai pengganti tabel
+    return withDepositLock('U-RACE', async () => {
+      if (log.includes('create:A')) {
+        log.push(`blocked:${tag}`)
+        return
+      }
+      await fakeCreate(tag)
+    })
+  }
+  await Promise.all([fakeGuard('A'), fakeGuard('B')])
+  assert.deepEqual(log, ['create:A', 'blocked:B'])
+})

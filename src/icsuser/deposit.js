@@ -51,6 +51,22 @@ export function markDepositFailed(db, refid) {
   db.raw.prepare(`UPDATE deposit_ticket SET status = 'failed' WHERE refid = ? AND status = 'pending'`).run(String(refid))
 }
 
+// Serialisasi per akun ICS untuk baca-guard + buat/batal tiket. Handler pesan
+// WA berjalan paralel, jadi dua DEPO bersamaan bisa sama-sama melihat "tidak
+// ada pending" lalu membuat dua tiket. Lock ini menutup window tersebut.
+const depositChains = new Map()
+export function withDepositLock(key, fn) {
+  const id = String(key)
+  const prev = depositChains.get(id) ?? Promise.resolve()
+  const run = prev.then(fn, fn) // jalankan walau promise sebelumnya reject
+  const tail = run.catch(() => {})
+  depositChains.set(id, tail)
+  tail.then(() => {
+    if (depositChains.get(id) === tail) depositChains.delete(id)
+  })
+  return run
+}
+
 // Metode bank penuh (termasuk min_amount/max_amount). `/deposit/methods` hanya
 // mengirim {code,name,type}; `/deposit/bank-methods` mengirim publicMethod utuh.
 export function listBankDepositMethods(token) {

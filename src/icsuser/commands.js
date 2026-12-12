@@ -30,7 +30,7 @@ import { placeBotOrder } from './order.js'
 import { parseOrderBatch } from '../commands/supplier.js'
 import { getQueue } from './queue.js'
 import { formatOrderStatus, cleanSupplierReason } from '../orders.js'
-import { createBotDeposit, listBankDepositMethods, listPendingDeposits, cancelBankDeposit, markDepositFailed } from './deposit.js'
+import { createBotDeposit, listBankDepositMethods, listPendingDeposits, cancelBankDeposit, markDepositFailed, withDepositLock } from './deposit.js'
 import { pusatReplyText } from './notify.js'
 import { parseRange } from '../report.js'
 
@@ -765,26 +765,30 @@ async function cmdBatalDepo(ctx) {
   // Cek tiket ini milik kubu ini & masih pending. Downline hanya boleh
   // membatalkan tiketnya sendiri; uplink boleh membatalkan tiket mana pun di
   // kubunya (termasuk milik downline) agar guard satu-deposit bisa dilepas.
-  const isDownline = pusatIdentity.kind === 'downline'
-  const mine = isDownline
-    ? db.raw
-        .prepare(`SELECT * FROM deposit_ticket WHERE refid = ? AND ics_user_id = ? AND agen_id = ? AND status = 'pending'`)
-        .get(refid, String(uplink.ics_user_id), pusatIdentity.agen.id)
-    : db.raw
-        .prepare(`SELECT * FROM deposit_ticket WHERE refid = ? AND ics_user_id = ? AND status = 'pending'`)
-        .get(refid, String(uplink.ics_user_id))
-  if (!mine) {
-    await client.message.send(jid, pusatReply(`Tiket ${refid} tidak ditemukan atau sudah tidak pending.`))
-    return
-  }
+  // Di dalam lock yang sama dengan pembuatan tiket, supaya batal tidak balapan
+  // dengan DEPO baru dari downline lain.
+  await withDepositLock(uplink.ics_user_id, async () => {
+    const isDownline = pusatIdentity.kind === 'downline'
+    const mine = isDownline
+      ? db.raw
+          .prepare(`SELECT * FROM deposit_ticket WHERE refid = ? AND ics_user_id = ? AND agen_id = ? AND status = 'pending'`)
+          .get(refid, String(uplink.ics_user_id), pusatIdentity.agen.id)
+      : db.raw
+          .prepare(`SELECT * FROM deposit_ticket WHERE refid = ? AND ics_user_id = ? AND status = 'pending'`)
+          .get(refid, String(uplink.ics_user_id))
+    if (!mine) {
+      await client.message.send(jid, pusatReply(`Tiket ${refid} tidak ditemukan atau sudah tidak pending.`))
+      return
+    }
 
-  try {
-    await cancelBankDeposit(token, refid)
-    markDepositFailed(db, refid)
-    await client.message.send(jid, pusatReply(`Tiket deposit ${refid} dibatalkan.`))
-  } catch (err) {
-    await client.message.send(jid, pusatReply(`Gagal batalkan tiket: ${err.message}`))
-  }
+    try {
+      await cancelBankDeposit(token, refid)
+      markDepositFailed(db, refid)
+      await client.message.send(jid, pusatReply(`Tiket deposit ${refid} dibatalkan.`))
+    } catch (err) {
+      await client.message.send(jid, pusatReply(`Gagal batalkan tiket: ${err.message}`))
+    }
+  })
 }
 
 // ================= DEPO (deposit downline/uplink atas nama uplink) =================
@@ -886,38 +890,40 @@ async function cmdDepo(ctx) {
 
   // Satu deposit aktif per akun ICS: tiket transfer memakai nominal + kode unik,
   // dua tiket bersamaan membuat pembayaran mudah tertukar. Minta lunasi atau
-  // batalkan dulu.
-  const pending = listPendingDeposits(db, uplink.ics_user_id)
-  if (pending.length) {
-    const list = pending
-      .map((t) => `• ${t.refid} ${formatRupiah(t.transfer_amount)}${t.expires_at ? ` (s/d ${formatWib(t.expires_at)})` : ''}`)
-      .join('\n')
-    await client.message.send(
-      jid,
-      pusatReply(
-        `Masih ada deposit menunggu pembayaran:\n${list}\n\n` +
-          'Lunasi transfer tersebut, atau batalkan dulu dengan: BATALDEPO.REFID\n' +
-          'Setelah lunas/batal, buat deposit baru.'
+  // batalkan dulu. Lock per akun menutup race dua request bersamaan.
+  await withDepositLock(uplink.ics_user_id, async () => {
+    const pending = listPendingDeposits(db, uplink.ics_user_id)
+    if (pending.length) {
+      const list = pending
+        .map((t) => `• ${t.refid} ${formatRupiah(t.transfer_amount)}${t.expires_at ? ` (s/d ${formatWib(t.expires_at)})` : ''}`)
+        .join('\n')
+      await client.message.send(
+        jid,
+        pusatReply(
+          `Masih ada deposit menunggu pembayaran:\n${list}\n\n` +
+            'Lunasi transfer tersebut, atau batalkan dulu dengan: BATALDEPO.REFID\n' +
+            'Setelah lunas/batal, buat deposit baru.'
+        )
       )
-    )
-    return
-  }
+      return
+    }
 
-  try {
-    const d = await createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method })
-    const lines = [
-      `Tiket deposit ${d.refid}`,
-      `Status: menunggu transfer`,
-      `Nominal: ${formatRupiah(d.amount)}${d.unique_code ? ` (kode unik ${d.unique_code})` : ''}`,
-      d.account_no ? `Rekening: ${d.bank_code || ''} ${d.account_no}` : '',
-      d.account_name ? `A.N ${d.account_name}` : '',
-      d.expires_at ? `Berlaku s/d ${formatWib(d.expires_at)}` : '',
-      'Transfer PERSIS sesuai nominal. Saldo bertambah otomatis setelah pembayaran terkonfirmasi.',
-    ].filter(Boolean)
-    await client.message.send(jid, pusatReply(lines.join('\n')))
-  } catch (err) {
-    await client.message.send(jid, pusatReply(`Gagal buat tiket deposit: ${err.message}`))
-  }
+    try {
+      const d = await createBotDeposit({ db, icsDb, uplink, token, agenId, amount, method })
+      const lines = [
+        `Tiket deposit ${d.refid}`,
+        `Status: menunggu transfer`,
+        `Nominal: ${formatRupiah(d.amount)}${d.unique_code ? ` (kode unik ${d.unique_code})` : ''}`,
+        d.account_no ? `Rekening: ${d.bank_code || ''} ${d.account_no}` : '',
+        d.account_name ? `A.N ${d.account_name}` : '',
+        d.expires_at ? `Berlaku s/d ${formatWib(d.expires_at)}` : '',
+        'Transfer PERSIS sesuai nominal. Saldo bertambah otomatis setelah pembayaran terkonfirmasi.',
+      ].filter(Boolean)
+      await client.message.send(jid, pusatReply(lines.join('\n')))
+    } catch (err) {
+      await client.message.send(jid, pusatReply(`Gagal buat tiket deposit: ${err.message}`))
+    }
+  })
 }
 
 // ================= MENU (ALL/FORMAT) =================
