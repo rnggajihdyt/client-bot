@@ -67,22 +67,25 @@ test('deposit uplink (agen_id 0) tidak mengkredit saldo bot', () => {
   assert.equal(db.findAgenById(d1.id).saldo, before) // ...saldo bot downline tak berubah
 })
 
-test('listPendingDeposits: hanya pending yang belum kedaluwarsa, per akun ICS', async () => {
+test('listPendingDeposits: hanya pending yang belum kedaluwarsa, per pemilik (agen_id)', async () => {
   const { listPendingDeposits } = await import('../src/icsuser/deposit.js')
   seedTicket('DEP-P1', 11000, 0)
   db.raw.prepare(`UPDATE deposit_ticket SET expires_at = '' WHERE refid = 'DEP-P1'`).run()
   // tiket tanpa expires_at dianggap masih hidup
-  let rows = listPendingDeposits(db, 'U1')
+  let rows = listPendingDeposits(db, 0)
   assert.ok(rows.some((r) => r.refid === 'DEP-P1'))
-  // akun lain tak melihatnya
-  assert.equal(listPendingDeposits(db, 'U9').length, 0)
+  // pemilik lain (downline d1) tak melihatnya
+  assert.equal(listPendingDeposits(db, d1.id).length, 0)
+  // downline lain juga tak melihat tiket uplink
+  seedTicket('DEP-P1B', 11500, d1.id)
+  assert.equal(listPendingDeposits(db, 0).some((r) => r.refid === 'DEP-P1B'), false)
 
   // tiket kedaluwarsa diabaikan (expires_at sudah lewat)
   seedTicket('DEP-P2', 12000, 0)
   db.raw.prepare(`UPDATE deposit_ticket SET expires_at = ? WHERE refid = 'DEP-P2'`).run(
     new Date(Date.now() - 60_000).toISOString()
   )
-  rows = listPendingDeposits(db, 'U1')
+  rows = listPendingDeposits(db, 0)
   assert.ok(rows.some((r) => r.refid === 'DEP-P1'))
   assert.ok(!rows.some((r) => r.refid === 'DEP-P2'))
 

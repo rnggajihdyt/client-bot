@@ -762,12 +762,12 @@ async function cmdBatalDepo(ctx) {
     return
   }
 
-  // Cek tiket ini milik kubu ini & masih pending. Downline hanya boleh
-  // membatalkan tiketnya sendiri; uplink boleh membatalkan tiket mana pun di
-  // kubunya (termasuk milik downline) agar guard satu-deposit bisa dilepas.
-  // Di dalam lock yang sama dengan pembuatan tiket, supaya batal tidak balapan
-  // dengan DEPO baru dari downline lain.
-  await withDepositLock(uplink.ics_user_id, async () => {
+  // Cek keberadaan pemilik tiket dulu (di luar lock) untuk menentukan kunci;
+  // lalu lock per pemilik & cek ulang di dalam, supaya batal tidak balapan
+  // dengan DEPO baru dari pemilik yang sama.
+  const ownerRow = db.raw.prepare(`SELECT agen_id FROM deposit_ticket WHERE refid = ?`).get(refid)
+  const ownerKey = `agen:${Number(ownerRow?.agen_id) || 0}`
+  await withDepositLock(ownerKey, async () => {
     const isDownline = pusatIdentity.kind === 'downline'
     const mine = isDownline
       ? db.raw
@@ -888,11 +888,13 @@ async function cmdDepo(ctx) {
     return
   }
 
-  // Satu deposit aktif per akun ICS: tiket transfer memakai nominal + kode unik,
-  // dua tiket bersamaan membuat pembayaran mudah tertukar. Minta lunasi atau
-  // batalkan dulu. Lock per akun menutup race dua request bersamaan.
-  await withDepositLock(uplink.ics_user_id, async () => {
-    const pending = listPendingDeposits(db, uplink.ics_user_id)
+  // Satu deposit aktif per pemilik saldo (uplink 0 / agen downline). Tiket
+  // transfer memakai nominal + kode unik, dua tiket milik orang yang sama
+  // membuat pembayaran mudah tertukar. Tiap downline di jaringan tetap boleh
+  // deposit bersamaan (kunci per agen_id). Lock per pemilik menutup race
+  // dua request bersamaan dari nomor yang sama.
+  await withDepositLock(`agen:${agenId}`, async () => {
+    const pending = listPendingDeposits(db, agenId)
     if (pending.length) {
       const list = pending
         .map((t) => `• ${t.refid} ${formatRupiah(t.transfer_amount)}${t.expires_at ? ` (s/d ${formatWib(t.expires_at)})` : ''}`)

@@ -30,14 +30,17 @@ export function cancelBankDeposit(token, refid) {
   return ics.bot.cancelBankDeposit(config.icsBaseUrl, token, refid)
 }
 
-// Tiket deposit pending milik satu akun ICS. Guard: satu deposit aktif per akun,
-// supaya kode unik/nominal transfer tak tertukar antar tiket. Tiket yang sudah
-// lewat `expires_at` diabaikan (ICS akan menandainya failed sendiri).
-export function listPendingDeposits(db, icsUserId, { now = () => Date.now() } = {}) {
+// Tiket deposit pending milik satu pemilik saldo (agen_id). Guard: satu
+// deposit aktif per pemilik (uplink 0), supaya kode unik/nominal transfer tak
+// tertukar antar tiket. Tiket yang sudah lewat `expires_at` diabaikan (ICS
+// akan menandainya failed sendiri). Tiap downline di satu jaringan boleh
+// deposit bersamaan; hanya antar sesama pemilik yang dibatasi.
+export function listPendingDeposits(db, agenId, { now = () => Date.now() } = {}) {
+  const ownerKey = Number(agenId) || 0
   ensureBotSchema(db)
   const rows = db.raw
-    .prepare(`SELECT * FROM deposit_ticket WHERE status = 'pending' AND ics_user_id = ? ORDER BY created_at`)
-    .all(String(icsUserId))
+    .prepare(`SELECT * FROM deposit_ticket WHERE status = 'pending' AND agen_id = ? ORDER BY created_at`)
+    .all(ownerKey)
   const t = now()
   return rows.filter((r) => {
     const exp = Date.parse(r.expires_at)
