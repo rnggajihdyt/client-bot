@@ -425,12 +425,15 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           ? `Tarik ${row.id_tarik} diselesaikan. Profit ${formatRupiah(row.nominal)} dipotong, hold dilepas.`
           : `Tarik ${row.id_tarik} ditolak. Hold dilepas, profit tetap.`
       )
-      if (u?.wa_nohp) {
+      if (u) {
         const text =
           parsed.cmd === 'ktarik'
             ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}.`
-            : `Ajuan tarik ${row.id_tarik} Anda ditolak owner. Silakan ajukan ulang.`
-        await safeSend(client, toJid(u.wa_nohp), text, undefined, log)
+            : `Ajuan tarik ${row.id_tarik} (Rp${formatRupiah(row.nominal)} ke ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}) ditolak owner. Silakan ajukan ulang.`
+        const jids = [u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id)]
+          .filter(Boolean)
+          .map((n) => toJid(n))
+        for (const nj of jids) await safeSend(client, nj, text, undefined, log)
       }
       return
     }
