@@ -23,9 +23,10 @@ import {
   profitTotal,
   profitAvailable,
   listPendingTarik,
+  lastRekening,
   ensureBotSchema,
 } from './ledger.js'
-import { wdSettings, requestWithdraw, rekeningOrLast } from './withdraw.js'
+import { wdSettings, requestWithdraw } from './withdraw.js'
 import { placeBotOrder } from './order.js'
 import { parseOrderBatch } from '../commands/supplier.js'
 import { getQueue } from './queue.js'
@@ -594,9 +595,10 @@ export async function tryPusatDirectOrder(ctx) {
 }
 
 // ================= TARIK (uplink, dari profit) =================
-// TARIK.<nominal>.<NOREK>.<PIN> atau TARIK.<nominal>.<PIN> (rekening terakhir).
-// Nominal di-hold (profit_pending) lalu tiket dikirim ke owner. Owner KTARIK/
-// BTARIK; kedaluwarsa otomatis (wd_expire).
+// TARIK.<nominal>.<BANK>.<NOREK>.<PIN> atau TARIK.<nominal>.<PIN> (rekening
+// terakhir). Bank diambil dari token non-angka di antara nominal & PIN; norek
+// = gabungan token angka. Nominal di-hold (profit_pending) lalu tiket dikirim
+// ke owner. Owner KTARIK/BTARIK; kedaluwarsa otomatis (wd_expire).
 async function cmdTarik(ctx) {
   const { client, event, db, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
@@ -606,21 +608,37 @@ async function cmdTarik(ctx) {
   }
   const uid = pusatIdentity.user.ics_user_id
   if (args.length < 2) {
-    await client.message.send(jid, pusatReply('Gunakan format: TARIK.NOMINAL.NOREK.PIN atau TARIK.NOMINAL.PIN'))
+    await client.message.send(jid, pusatReply('Gunakan format: TARIK.NOMINAL.BANK.NOREK.PIN atau TARIK.NOMINAL.PIN'))
     return
   }
   const nominal = parseNumber(args[0])
-  // PIN = arg terakhir; NOREK opsional di antaranya.
+  // PIN = arg terakhir; sisanya antara nominal & PIN = bank + norek.
   const pin = args[args.length - 1]
   if (!verifyPin(pin, pusatIdentity.user?.pin_hash)) {
     await client.message.send(jid, pusatReply(PIN_SALAH))
     return
   }
-  const norekArg = args.length >= 3 ? args[1] : ''
-  const rek = rekeningOrLast(db, uid, norekArg)
-  if (!rek || !rek.norek) {
-    await client.message.send(jid, pusatReply('Belum ada rekening tersimpan. Sertakan nomor rekening: TARIK.NOMINAL.NOREK.PIN'))
-    return
+  const middle = args.slice(1, -1)
+  let bank = ''
+  const norekParts = []
+  for (const tok of middle) {
+    if (/^\d+$/.test(tok)) norekParts.push(tok)
+    else bank = `${bank} ${tok}`.trim()
+  }
+  const norek = norekParts.join('')
+  let rek
+  if (norek) {
+    if (!bank) {
+      await client.message.send(jid, pusatReply('Sertakan bank: TARIK.NOMINAL.BANK.NOREK.PIN'))
+      return
+    }
+    rek = { norek, bank }
+  } else {
+    rek = lastRekening(db, uid) // tersimpan, sudah berisi bank
+    if (!rek?.norek) {
+      await client.message.send(jid, pusatReply('Belum ada rekening tersimpan. Sertakan bank & nomor: TARIK.NOMINAL.BANK.NOREK.PIN'))
+      return
+    }
   }
   const r = requestWithdraw(db, { icsUserId: uid, nominal, bank: rek.bank || '', norek: rek.norek })
   if (!r.ok) {
@@ -634,12 +652,12 @@ async function cmdTarik(ctx) {
         `Nominal: ${formatRupiah(r.nominal)}\n` +
         `Biaya: ${formatRupiah(r.fee)}\n` +
         `Diterima: ${formatRupiah(r.net)}\n` +
-        `Rekening: ${r.norek}\n` +
+        `Rekening: ${r.bank ? `${r.bank.toUpperCase()} ` : ''}${r.norek}\n` +
         `Diproses owner, ajuan kedaluwarsa otomatis bila tak diproses.`
     )
   )
   // Tiket ke owner pusat (nomor OWNERS). Tanpa webhook runtime → tetap tercatat.
-  await notifyOwner(ctx, `TARIK ${r.idTarik}\nUplink: ${uid} (${pusatIdentity.user.nama || '-'})\nNominal: ${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)}\nRek: ${r.norek}\nKonfirmasi: KTARIK.${r.idTarik} / BTARIK.${r.idTarik}`)
+  await notifyOwner(ctx, `TARIK ${r.idTarik}\nUplink: ${uid} (${pusatIdentity.user.nama || '-'})\nNominal: ${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)}\nRek: ${r.bank ? `${r.bank.toUpperCase()} ` : ''}${r.norek}\nKonfirmasi: KTARIK.${r.idTarik} / BTARIK.${r.idTarik}`)
 }
 
 // Kirim teks ke semua nomor OWNERS (owner pusat) lewat runtime WA pusat.
@@ -984,7 +1002,7 @@ function pusatFormats(kind) {
     '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
-  if (isUplink) format4.push('• Tarik Profit : TARIK.NOMINAL.NOREK.PIN')
+  if (isUplink) format4.push('• Tarik Profit : TARIK.NOMINAL.BANK.NOREK.PIN')
   format4.push('• Tambah No Paralel : TNO.NOHP.PIN', '• Hapus No Paralel : HNO.NOHP.PIN', '• Cek Daftar Nomor : LNO')
   if (!isUplink) format4.push('• Tukar Komisi : TUKAR')
   return {

@@ -6,7 +6,7 @@
 //   pending --kedaluwarsa--> expired (hold lepas, profit tetap)
 // Fee & expires dibekukan saat ajuan dibuat (perubahan setting tak retroaktif).
 import { formatRupiah } from '../money.js'
-import { ensureBotSchema, profitAvailable, lastRekening } from './ledger.js'
+import { ensureBotSchema, profitAvailable } from './ledger.js'
 
 export function wdSettings(db) {
   const num = (k, d) => {
@@ -104,7 +104,4 @@ export function expireWithdraws(db, { now = () => Date.now() } = {}) {
 }
 
 // Ajuan tarik memakai rekening terakhir bila NOREK tidak disebut.
-export function rekeningOrLast(db, icsUserId, norek) {
-  if (norek) return { norek, bank: '' }
-  return lastRekening(db, icsUserId) ?? null
-}
+// (rekeningOrLast dihapus — cmdTarik kini mendeteksi bank dari token non-angka)
