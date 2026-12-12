@@ -88,3 +88,26 @@ test('fee dipotong, net = nominal - fee', () => {
   assert.equal(r.net, 500)
   db.setSetting('wd_fee', 0)
 })
+
+test('whitelist bank: kosong = bebas, terisi = hanya bank terdaftar (case-insensitive)', () => {
+  recordProfit(db, { icsUserId: U, amount: 10_000 }) // sediakan profit untuk tes ini
+  db.setSetting('wd_min', 0)
+  db.setSetting('wd_banks', '')
+  assert.deepEqual(wdSettings(db).banks, [])
+  // bebas: bank apa pun diterima, termasuk kosong
+  assert.ok(requestWithdraw(db, { icsUserId: U, nominal: 200, bank: 'GOPAY', norek: '999' }).ok)
+
+  db.setSetting('wd_banks', 'BCA,BNI')
+  assert.deepEqual(wdSettings(db).banks, ['BCA', 'BNI'])
+  // bank diizinkan (huruf kecil dinormalkan)
+  assert.ok(requestWithdraw(db, { icsUserId: U, nominal: 200, bank: 'bca', norek: '999' }).ok)
+  // bank tak terdaftar ditolak
+  const bad = requestWithdraw(db, { icsUserId: U, nominal: 200, bank: 'DANA', norek: '999' })
+  assert.equal(bad.ok, false)
+  assert.match(bad.error, /tidak diizinkan/)
+  // bank kosong ditolak saat whitelist aktif
+  const empty = requestWithdraw(db, { icsUserId: U, nominal: 200, norek: '999' })
+  assert.equal(empty.ok, false)
+  assert.match(empty.error, /wajib/i)
+  db.setSetting('wd_banks', '')
+})

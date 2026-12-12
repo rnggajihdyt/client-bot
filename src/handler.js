@@ -470,9 +470,27 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           `*Setting tarik*\n` +
             `wd_min: Rp${formatRupiah(s.min)}\n` +
             `wd_fee: Rp${formatRupiah(s.fee)}\n` +
-            `wd_expire: ${s.expireMs / 3_600_000} jam\n\n` +
-            `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL | WD.EXPIRE.JAM`
+            `wd_expire: ${s.expireMs / 3_600_000} jam\n` +
+            `wd_banks: ${s.banks.length ? s.banks.join(', ') : 'semua bank'}\n\n` +
+            `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL | WD.EXPIRE.JAM | WD.BANK.BCA,BNI`
         )
+      }
+      // WD.BANK[.BCA,BNI] — whitelist bank tujuan tarik. Tanpa nilai = tampilkan;
+      // RESET / * = kosongkan (semua bank bebas).
+      if (String(key).toLowerCase() === 'bank') {
+        const want = valParts.join(' ').trim()
+        if (!want) {
+          const s = wdSettings(db)
+          return reply(`Bank tarik diizinkan: ${s.banks.length ? s.banks.join(', ') : 'semua bank'}`)
+        }
+        if (/^(reset|\*)$/i.test(want)) {
+          db.setSetting('wd_banks', '')
+          return reply('Whitelist bank tarik dikosongkan. Semua bank diterima.')
+        }
+        const banks = [...new Set(want.split(/[\s,]+/).map((b) => b.trim().toUpperCase()).filter(Boolean))]
+        if (!banks.length) return reply('Daftar bank tidak valid. Contoh: WD.BANK.BCA,BNI,GOPAY')
+        db.setSetting('wd_banks', banks.join(','))
+        return reply(`Bank tarik diizinkan: ${banks.join(', ')}`)
       }
       // Nominal boleh pakai titik ribuan (mis. 50.000) — parser memecah titik,
       // jadi gabungkan lagi sisa argumen sebelum parse.
@@ -480,7 +498,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       if (!Number.isFinite(val) || val < 0) return reply('Nilai tidak valid')
       const map = { min: 'wd_min', fee: 'wd_fee', expire: 'wd_expire' }
       const setting = map[String(key).toLowerCase()]
-      if (!setting) return reply('Kunci tidak dikenal. Pakai MIN/FEE/EXPIRE')
+      if (!setting) return reply('Kunci tidak dikenal. Pakai MIN/FEE/EXPIRE/BANK')
       db.setSetting(setting, val)
       const shown = setting === 'wd_expire' ? `${val} jam` : `Rp${formatRupiah(val)}`
       return reply(`Setting ${setting} diubah menjadi ${shown}.`)

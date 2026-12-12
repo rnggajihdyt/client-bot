@@ -14,7 +14,11 @@ export function wdSettings(db) {
     return Number.isFinite(n) && n >= 0 ? n : d
   }
   const expireJam = num('wd_expire', 24) || 24
-  return { min: num('wd_min', 10_000), fee: num('wd_fee', 0), expireMs: expireJam * 3_600_000 }
+  const banksRaw = String(db.getSetting?.('wd_banks') ?? '').trim()
+  const banks = banksRaw
+    ? banksRaw.split(',').map((b) => b.trim().toUpperCase()).filter(Boolean)
+    : []
+  return { min: num('wd_min', 10_000), fee: num('wd_fee', 0), expireMs: expireJam * 3_600_000, banks }
 }
 
 // Short human id: W + 4 digits, wraps like deposit D0001.
@@ -42,11 +46,20 @@ function saveRekening(db, icsUserId, { bank = '', norek }) {
 // Ajukan tarik. Validasi minimum + fee + profit tersedia; hold dicatat.
 export function requestWithdraw(db, { icsUserId, nominal, bank = '', norek, now = () => Date.now() }) {
   ensureBotSchema(db)
-  const { min, fee, expireMs } = wdSettings(db)
+  const { min, fee, expireMs, banks } = wdSettings(db)
   const n = Number(nominal)
   if (!Number.isInteger(n) || n <= 0) return { ok: false, error: 'Nominal tidak valid' }
   if (n < min) return { ok: false, error: `Minimum tarik ${formatRupiah(min)}` }
   if (n <= fee) return { ok: false, error: 'Nominal harus lebih besar dari biaya tarik' }
+  // Whitelist bank (admin). Kosong = semua bank diterima. Nama bank dinormalkan
+  // ke uppercase supaya "gopay" cocok dengan "GOPAY".
+  if (banks.length) {
+    const want = String(bank ?? '').trim().toUpperCase()
+    if (!want) return { ok: false, error: 'Bank wajib diisi. Tambahkan bank tujuan: TARIK.NOMINAL.BANK.NOREK.PIN' }
+    if (!banks.includes(want)) {
+      return { ok: false, error: `Bank ${want} tidak diizinkan. Bank yang diterima: ${banks.join(', ')}` }
+    }
+  }
   const avail = profitAvailable(db, icsUserId)
   if (n > avail) return { ok: false, error: `Profit tersedia hanya ${formatRupiah(avail)}` }
   const net = n - fee
