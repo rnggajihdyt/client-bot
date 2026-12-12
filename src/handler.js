@@ -65,6 +65,7 @@ const OWNER_PUSAT_MENU =
   '• KTARIK.IDTARIK — proses tarik\n' +
   '• BTARIK.IDTARIK — tolak tarik\n' +
   '• WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM\n' +
+  '• WD.BANK.BCA,BNI — whitelist bank tarik (WD.BANK.RESET=bebas)\n' +
   '• LAPICS[HARI|BULAN|YYYY-MM] — laporan bot\n' +
   '\n_Super Admin_\n' +
   '• SESI — daftar session\n' +
