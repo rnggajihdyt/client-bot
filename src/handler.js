@@ -428,7 +428,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       if (u?.wa_nohp) {
         const text =
           parsed.cmd === 'ktarik'
-            ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}.`
+            ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}.`
             : `Ajuan tarik ${row.id_tarik} Anda ditolak owner. Silakan ajukan ulang.`
         await safeSend(client, toJid(u.wa_nohp), text, undefined, log)
       }
@@ -440,9 +440,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         .prepare(`SELECT * FROM tarik_hold WHERE status = 'pending' ORDER BY id`)
         .all()
       if (!rows.length) return reply('Tidak ada ajuan tarik pending')
-      const lines = rows.map(
-        (r) => `• ${r.id_tarik} ${r.ics_user_id} Rp${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)} ${r.norek}`
-      )
+      const lines = rows.map((r) => {
+        const u = uplinkOf(r.ics_user_id)
+        const who = u?.kode_reseller || `ID${r.ics_user_id}`
+        return `• ${r.id_tarik} ${who} Rp${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)} ${r.norek}${r.bank ? ` (${r.bank.toUpperCase()})` : ''}`
+      })
       return reply(`*Ajuan tarik pending:*\n${lines.join('\n')}\n\nKTARIK.ID / BTARIK.ID`)
     }
 

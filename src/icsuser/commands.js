@@ -485,7 +485,7 @@ async function cmdRek(ctx) {
       .get(uid).s
     const tarik = listPendingTarik(db, uid)
     const t = tarik.length
-      ? `\nTarik pending: ${tarik.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}`).join(', ')}`
+      ? `\nTarik pending: ${tarik.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}${p.bank ? ` (${p.bank.toUpperCase()})` : ''}`).join(', ')}`
       : ''
     await client.message.send(jid, pusatReply(`Total profit ${formatRupiah(profit)}${t}`))
     return
