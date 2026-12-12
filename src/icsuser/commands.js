@@ -124,9 +124,10 @@ async function cmdDaftar(ctx) {
     await client.message.send(jid, pusatReply('Gagal menyimpan, coba lagi'))
     return
   }
+  const seniorKode = db.findAgenById(seniorAgenId)?.kode ?? ''
   await client.message.send(
     jid,
-    pusatReply(`Mitra baru: ${nama} (${created.kode}) ${displayNohp(nohp)} berhasil ditambahkan sebagai downline Anda.`)
+    pusatReply(`Mitra baru: ${nama} (${created.kode}) ${displayNohp(nohp)} berhasil ditambahkan sebagai downline Anda (induk ${seniorKode}).`)
   )
   try {
     await client.message.send(

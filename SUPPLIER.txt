@@ -1,0 +1,100 @@
+IDENTITAS SUPPLIER
+nama=ICS Store
+yaitu usaha yang dimiliki oleh owner bot ini 
+
+USER STORY
+- saya sebagai owner ingin membuat suatu sistem sewa bot ke reseller(ics) saya sendiri.
+- saya sebagai admin bot(reseller ics) wajib mengisi kredensial apikey yang telah di sediakan oleh ics dan memasukkan webhook url yang akan di beri oleh bot
+
+DOCS
+- autorisasi
+Authorization: Bearer YOUR_SECRET_KEY
+
+- base url
+curl -X GET "https://api.ics-store.my.id/api/reseller/products" \
+  -H "Authorization: Bearer ICS_sk_xxxxxxxxxxxxxxxx"
+
+- endpoint get all products
+GET /api/reseller/products 
+response:
+{
+  "success": true,
+  "total": 150,
+  "data": [
+    {
+      "code": "XDA13",
+      "name": "XL AXIS Data 13GB Reguler",
+      "description": "AREA 1 = 13 GB\nAREA 2 = 15 GB\nAREA 4 = 30 GB",
+      "price": 42000,
+      "status": "available",
+      "stock": 99,
+      "type": "xda",
+      "provider": "KUBERV3",
+      "brand": null,
+      "tipe": null,
+      "category": "PROMO",
+      "is_discount": true,
+      "discount": 1500
+    },
+    {
+      "code": "CNDPLN50000",
+      "name": "PLN Token Rp 50.000",
+      "description": "Token Listrik PLN nominal 50.000",
+      "price": 51500,
+      "status": "available",
+      "stock": 999,
+      "type": "cnd",
+      "provider": "PPOB_UMUM",
+      "brand": "PLN",
+      "tipe": "Prabayar",
+      "category": "General",
+      "is_discount": false,
+      "discount": 0
+    }
+  ]
+}
+
+- order(finalisasi pesanan selalu di akhir(webhook/cron check), awal pasti status pending atau failed)
+request:
+{
+  "product_code": "DEMOSUCCESS",
+  "dest_number": "087878787878",
+  "ref_id_custom": "CIHUYYYYY"
+}
+response:
+{"success":true,"data":{"refid":"CIHUYYYYY","ics_reference":772,"status":"pending","product_code":"DEMOSUCCESS","dest_number":"087878787878","modal_price":100,"harga":100,"markup_amount":0,"total_deducted":100,"balance_remaining":336900,"message":"Transaksi DEMOSUCCESS ke 087878787878 (RefID: CIHUYYYYY) telah DITERIMA, masuk antrean proses.","supplier_trxid":"TEST-1795100919524"}}
+
+- cek status
+GET /reseller/trx/:refid
+Cek status transaksi menggunakan refid yang diterima saat membuat transaksi.
+
+Parameter URL
+:refid WAJIB - RefID "string" transaksi dari response POST /trx
+{
+  "success": true,
+  "data": {
+    "refid": "ICS1234567890",
+    "product": "XDA13",
+    "dest": "081234567890",
+    "status": "success",
+    "sn": "628777876864",
+    "message": "Transaksi XDA13 ke 081234567890 BERHASIL.",
+    "price": 42000,
+    "last_update": "2024-07-18T06:00:00.000Z"
+  }
+}
+
+- webhook
+{
+  "success": true,
+  "status": "success",
+  "refid": "ICS1234567890",
+  "supplier_trxid": "11112331",
+  "kode_produk": "XDA13",
+  "nomor_tujuan": "081234567890",
+  "harga": 42000,
+  "kodereseller": "RS00123",
+  "message": "Transaksi XDA13 BERHASIL.",
+  "note": "628777876864",
+  "updated_at": "2024-07-18T06:00:00.000Z"
+}

@@ -353,6 +353,7 @@ test('nonaktif A: B tetap transaksi, A dapat komisi, A tak bisa TUKAR', async ()
   // A (RS0001 / 628222, markup 1000) mendaftarkan B
   const r = await say('628222', 'DAFTAR.Budi.Solo.628444.500.1234')
   assert.match(r, /RS0002/)
+  assert.match(r, /RS0002/)
 
   // beri saldo B
   db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08444'`).run()

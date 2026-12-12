@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { hashPin } from '../src/auth.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'icsuser-faseF-'))
 process.env.SESSION_DIR = join(dir, 'sessions')
@@ -14,6 +15,7 @@ const { recordProfit, profitTotal, profitAvailable, lastRekening } = await impor
 const { wdSettings, requestWithdraw, settleWithdraw, rejectWithdraw, expireWithdraws } = await import(
   '../src/icsuser/withdraw.js'
 )
+const { handlePusatCommand } = await import('../src/icsuser/commands.js')
 
 const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
 const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
@@ -110,4 +112,34 @@ test('whitelist bank: kosong = bebas, terisi = hanya bank terdaftar (case-insens
   assert.equal(empty.ok, false)
   assert.match(empty.error, /wajib/i)
   db.setSetting('wd_banks', '')
+})
+
+test('DAFTAR: balasan sebut kode induk (uplink & downline)', async () => {
+  const U2 = 'UF2'
+  icsDb.upsertUser({ icsUserId: U2, nama: 'Up2', nohp: '08159999', pinHash: hashPin('1234'), tokenRef: '' })
+  const uplink = icsDb.findByIcsUserId(U2)
+  const sent = []
+  const client = { message: { send: async (_j, t) => { sent.push(t) } } }
+  const ev = { key: { remoteJid: 'x' } }
+  const base = { client, event: ev, rawText: '', log: null, sessionId: 'owner', db, icsDb, pusatReply: (t) => t }
+
+  // uplink daftarkan A
+  await handlePusatCommand({
+    ...base, cmd: 'daftar', args: ['Ana', 'K', '08251111', '1000', '1234'],
+    pusatIdentity: { kind: 'uplink', user: uplink, nohp: '08159999' }, icsUser: uplink,
+  })
+  const A = db.findAgenByNohp('08251111')
+  assert.ok(A)
+  assert.match(sent.find((s) => s.includes('Mitra baru')), /induk ADM001/)
+
+  // downline A daftarkan B → senior harus A, induk disebut
+  sent.length = 0
+  await handlePusatCommand({
+    ...base, cmd: 'daftar', args: ['Budi', 'K', '08252222', '200', '1234'],
+    pusatIdentity: { kind: 'downline', agen: A, nohp: '08251111' }, icsUser: null,
+  })
+  const B = db.findAgenByNohp('08252222')
+  assert.ok(B)
+  assert.equal(B.senior_id, A.id)
+  assert.match(sent.find((s) => s.includes('Mitra baru')), /induk RS0001/)
 })
