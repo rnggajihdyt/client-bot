@@ -123,6 +123,17 @@ function digitsOnly(value) {
   return value.split('@')[0].split(':')[0].replace(/\D/g, '')
 }
 
+// Format ISO timestamp ke waktu lokal WIB (UTC+7), untuk ditampilkan ke
+// pengguna: "12/12/2026 10:01:21 WIB". `null`/kosong → ''.
+export function formatWib(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const w = new Date(d.getTime() + 7 * 60 * 60 * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(w.getUTCDate())}/${p(w.getUTCMonth() + 1)}/${w.getUTCFullYear()} ${p(w.getUTCHours())}:${p(w.getUTCMinutes())}:${p(w.getUTCSeconds())} WIB`
+}
+
 // Nomor untuk ditampilkan ke pengguna: selalu bentuk lokal "08123456789".
 export function displayNohp(value) {
   const d = normalizeNohp(value)

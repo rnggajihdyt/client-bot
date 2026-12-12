@@ -9,7 +9,7 @@
 // `pusatReply`), tak lihat rincian markup.
 import { hashPin, verifyPin } from '../auth.js'
 import { formatRupiah, parseNumber } from '../money.js'
-import { displayNohp, normalizeNohp, toJid } from '../utils.js'
+import { displayNohp, formatWib, normalizeNohp, toJid } from '../utils.js'
 import { config } from '../config.js'
 import { ics } from '../ics.js'
 import { ensureFreshBotCatalog } from './catalog.js'
@@ -841,7 +841,7 @@ async function cmdDepo(ctx) {
       `Nominal: ${formatRupiah(d.amount)}${d.unique_code ? ` (kode unik ${d.unique_code})` : ''}`,
       d.account_no ? `Rekening: ${d.bank_code || ''} ${d.account_no}` : '',
       d.account_name ? `A.N ${d.account_name}` : '',
-      d.expires_at ? `Berlaku s/d ${d.expires_at}` : '',
+      d.expires_at ? `Berlaku s/d ${formatWib(d.expires_at)}` : '',
       'Transfer PERSIS sesuai nominal. Saldo bertambah otomatis setelah pembayaran terkonfirmasi.',
     ].filter(Boolean)
     await client.message.send(jid, pusatReply(lines.join('\n')))
