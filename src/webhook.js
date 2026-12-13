@@ -165,12 +165,15 @@ export function handleBotDepositWebhook(logger, { raw, secret }) {
   }
 }
 
-function notifyDeposit(logger, db, r) {
+export function notifyDeposit(logger, db, r) {
   const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
   if (!client) return
   const t = r.ticket
   const ok = Number(r.credit) > 0
   const a = t?.agen_id ? db.findAgenById(t.agen_id) : null
+  // Layer = kedalaman downline dari root rantai (root = 0). Dipakai supaya uplink
+  // tahu mitra mana yang deposit dan di level berapa.
+  const layer = a ? Math.max(0, db.chain(a.id).length - 1) : null
   if (a?.nohp) {
     const text = ok ? `Deposit masuk ${formatRupiah(r.credit)}, saldo Anda bertambah.` : `Deposit ${t?.refid} gagal.`
     client.message.send(toJid(a.nohp), text).catch(() => {})
@@ -181,9 +184,11 @@ function notifyDeposit(logger, db, r) {
   if (u?.wa_nohp) {
     const text = ok
       ? a
-        ? `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo bot mitra ${a.kode} bertambah.`
-        : `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo ICS Anda bertambah.`
-      : `Deposit ${t?.refid} gagal.`
+        ? `Deposit ${t.refid} masuk ${formatRupiah(r.credit)} dari mitra ${a.kode} ${a.nama} (layer ${layer}). Saldo bot mitra bertambah.`
+        : `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo ICS Anda bertambah (layer 0).`
+      : a
+        ? `Deposit ${t.refid} GAGAL. Mitra: ${a.kode} ${a.nama} ${displayNohp(a.nohp)} (layer ${layer}).`
+        : `Deposit ${t.refid} gagal. Saldo ICS Anda (layer 0).`
     client.message.send(toJid(u.wa_nohp), text).catch(() => {})
   }
 }

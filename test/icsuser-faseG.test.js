@@ -11,6 +11,8 @@ process.env.ICS_USERS_PATH = join(dir, 'ics_users.sqlite')
 const { openDb } = await import('../src/db.js')
 const { ensureBotSchema } = await import('../src/icsuser/ledger.js')
 const { confirmDeposit } = await import('../src/icsuser/deposit.js')
+const { notifyDeposit } = await import('../src/webhook.js')
+const { openIcsDb } = await import('../src/icsuser/db.js')
 
 const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
 ensureBotSchema(db)
@@ -122,4 +124,57 @@ test('withDepositLock menserialkan guard+create per akun (race dua DEPO)', async
   }
   await Promise.all([fakeGuard('A'), fakeGuard('B')])
   assert.deepEqual(log, ['create:A', 'blocked:B'])
+})
+
+test('notifyDeposit: uplink lihat mitra + layer (sukses & gagal)', () => {
+  const sent = []
+  const clients = new Map()
+  clients.set('owner', { message: { send: async (jid, text) => { sent.push({ jid, text }) } } })
+  const prevRuntime = globalThis.__waRuntime
+  globalThis.__waRuntime = { clients }
+  try {
+    // Uplink di ics_users.sqlite
+    const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
+    icsDb.upsertUser({ icsUserId: 'U1', nama: 'Up', nohp: '0812', pinHash: '$2b$10$x', tokenRef: '' })
+
+    // chain: root (seniorId null) -> A (seniorId root) -> B (seniorId A) → B layer 2
+    const root = db.createAgen({ nama: 'Root', kota: '', nohp: '0801', seniorId: null, markup: 0, pin: '1234' })
+    const A = db.createAgen({ nama: 'A', kota: '', nohp: '0802', seniorId: root.id, markup: 100, pin: '1234' })
+    const B = db.createAgen({ nama: 'B', kota: '', nohp: '0803', seniorId: A.id, markup: 50, pin: '1234' })
+
+    // tiket atas nama downline B
+    const refid = 'DEP-L1'
+    db.raw
+      .prepare(
+        `INSERT INTO deposit_ticket (refid, ics_user_id, agen_id, base_amount, transfer_amount, method, status, created_at, expires_at)
+         VALUES (?, 'U1', ?, 1000, 1015, 'bca', 'failed', ?, '')`
+      )
+      .run(refid, B.id, new Date().toISOString())
+
+    const rFail = confirmDeposit(db, { refid, amount: 1015, status: 'failed' })
+    notifyDeposit({}, db, rFail)
+    const upFail = sent.find((s) => s.jid.includes('62812')).text
+    assert.match(upFail, /GAGAL/)
+    assert.match(upFail, /RS0002/)
+    assert.match(upFail, /B/)
+    assert.match(upFail, /layer 2/)
+
+    // sukses → sebut kode + nama + layer
+    sent.length = 0
+    const refid2 = 'DEP-L2'
+    db.raw
+      .prepare(
+        `INSERT INTO deposit_ticket (refid, ics_user_id, agen_id, base_amount, transfer_amount, method, status, created_at, expires_at)
+         VALUES (?, 'U1', ?, 1000, 1015, 'bca', 'pending', ?, '')`
+      )
+      .run(refid2, B.id, new Date().toISOString())
+    const rOk = confirmDeposit(db, { refid: refid2, amount: 1015, status: 'success' })
+    notifyDeposit({}, db, rOk)
+    const upOk = sent.find((s) => s.jid.includes('62812')).text
+    assert.match(upOk, /masuk/)
+    assert.match(upOk, /RS0002/)
+    assert.match(upOk, /layer 2/)
+  } finally {
+    globalThis.__waRuntime = prevRuntime
+  }
 })
