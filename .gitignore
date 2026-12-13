@@ -4,3 +4,8 @@ node_modules/
 logs/
 *.log
 .env
+test-out.txt
+test-full.txt
+data/ics_users.sqlite
+SUPPLIER.txt
+Agent/
