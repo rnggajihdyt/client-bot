@@ -110,7 +110,7 @@ test('REK uplink: menampilkan transaksi jaringan di bawahnya', async () => {
   assert.match(text, /Refund X 0811/)
 })
 
-test('LAP downline: ringkas agregat seperti uplink', async () => {
+test('LAP downline: daftar transaksi seperti LAP tenant', async () => {
   const now = Date.now()
   const { ensureUplinkRoot } = await import('../src/icsuser/ledger.js')
   const r = ensureUplinkRoot(db, { icsUserId: 'U-LAP', nama: 'UpLap' })
@@ -127,8 +127,10 @@ test('LAP downline: ringkas agregat seperti uplink', async () => {
     icsUser: null, pusatReply: (t) => t,
   })
   const text = sent.join('\n')
-  assert.match(text, /Laporan/)
-  assert.match(text, /Sukses: 1 trx/)
-  assert.match(text, /Gagal: 1 trx/)
-  assert.match(text, /Komisi diterima/)
+  // Daftar per transaksi seperti LAP tenant: "X.0811 Rp.6.000 @... =Sukses (kode)".
+  assert.match(text, /X\.0811 Rp\.6\.000 @\d{2}\/\d{2}/)
+  assert.match(text, /=Sukses/)
+  assert.match(text, /=Gagal/)
+  // Downline tanpa ringkasan Trx/Omzet.
+  assert.doesNotMatch(text, /Trx:/)
 })

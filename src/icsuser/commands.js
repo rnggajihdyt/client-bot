@@ -415,83 +415,79 @@ async function cmdSal(ctx) {
 }
 
 // ================= LAP (laporan) =================
-// Downline: riwayat transaksi dari mutasi (harga final, tanpa markup). Uplink:
-// rekap order bot + tarik profit. Mengikuti parseRange yang sama dengan LAP tenant.
+// LAP kubu pengguna: samakan model dengan LAP kubu penyewa — daftar transaksi
+// per baris (dari order_queue jaringan), plus ringkasan untuk uplink.
+// Mengikuti parseRange yang sama dengan LAP tenant.
 async function cmdLap(ctx) {
   const { client, event, db, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
   ensureBotSchema(db)
   const { from, to, label } = parseRange(args[0])
 
+  // Id jaringan: uplink = seluruh rantainya; downline = self + descendants.
+  let uid
+  let networkIds = null // null = seluruh rantai pemilik uplink
   if (pusatIdentity.kind === 'uplink') {
-    const uid = pusatIdentity.user.ics_user_id
-    const rows = db.raw
-      .prepare(
-        `SELECT status, COUNT(*) AS n, SUM(harga_akhir) AS omzet, SUM(markup_amount) AS markup
-           FROM order_queue
-          WHERE ics_user_id = ? AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?
-          GROUP BY status`
-      )
-      .all(uid, from, to)
-    const sukses = rows.find((r) => r.status === 'settled')
-    const gagal = rows.find((r) => r.status === 'failed')
-    if (!sukses && !gagal) {
+    uid = pusatIdentity.user.ics_user_id
+  } else {
+    const mitra = pusatIdentity.agen
+    uid = findUplinkIdByAgen(db, mitra.id)
+    if (!uid) {
       await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
       return
     }
-    const line = (r, label2) =>
-      r
-        ? `${label2}: ${r.n} trx, omzet ${formatRupiah(r.omzet || 0)}, profit ${formatRupiah(r.markup || 0)}`
-        : ''
-    await client.message.send(
-      jid,
-      pusatReply(
-        `*Laporan ${label}*\n` +
-          [line(sukses, 'Sukses'), line(gagal, 'Gagal')].filter(Boolean).join('\n')
-      )
+    networkIds = [mitra.id, ...db.descendants(mitra.id)]
+  }
+
+  const ph = networkIds ? networkIds.map(() => '?').join(',') : null
+  const agenCond = networkIds ? `AND q.agen_id IN (${ph})` : ''
+  const rows = db.raw
+    .prepare(
+      `SELECT q.*, a.kode AS agen_kode FROM order_queue q
+         LEFT JOIN agen a ON a.id = q.agen_id
+        WHERE q.ics_user_id = ? AND q.status IN ('settled','failed')
+          ${agenCond} AND q.created_at >= ? AND q.created_at < ?
+        ORDER BY q.id DESC LIMIT 500`
     )
+    .all(uid, ...(networkIds || []), from, to)
+  if (!rows.length) {
+    await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
     return
   }
 
-  // Downline: samakan modelnya dengan LAP uplink — ringkas agregat dari
-  // transaksi jaringan di bawah downline ini (order_queue), bukan daftar mutasi.
-  const mitra = pusatIdentity.agen
-  const uids = findUplinkIdByAgen(db, mitra.id)
-  if (!uids) {
-    await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
-    return
+  // Ringkasan untuk uplink (analog admin tenant).
+  let head = ''
+  if (pusatIdentity.kind === 'uplink') {
+    const s = db.raw
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(harga_akhir),0) AS omzet,
+                COALESCE(SUM(modal_bot),0) AS modal, COALESCE(SUM(markup_amount),0) AS profit
+           FROM order_queue
+          WHERE ics_user_id = ? AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?`
+      )
+      .get(uid, from, to)
+    head =
+      `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(s.modal)} ` +
+      `Profit: ${formatRupiah(s.profit)}`
   }
-  const networkIds = [mitra.id, ...db.descendants(mitra.id)]
-  const ph = networkIds.map(() => '?').join(',')
-  const rows = db.raw
-    .prepare(
-      `SELECT status, COUNT(*) AS n, SUM(harga_akhir) AS omzet
-         FROM order_queue
-        WHERE ics_user_id = ? AND agen_id IN (${ph})
-          AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?
-        GROUP BY status`
-    )
-    .all(uids, ...networkIds, from, to)
-  const sukses = rows.find((r) => r.status === 'settled')
-  const gagal = rows.find((r) => r.status === 'failed')
-  if (!sukses && !gagal) {
-    await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
-    return
+
+  const lines = rows.reverse().map((q) => {
+    const d = new Date(q.created_at)
+    const p = (n) => String(n).padStart(2, '0')
+    const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    const status = q.status === 'settled' ? 'Sukses' : 'Gagal'
+    const kode = q.agen_kode ? q.agen_kode : 'UP'
+    return `${q.produk_kode}.${displayNohp(q.tujuan)} Rp.${formatRupiah(q.harga_akhir)} @${when} =${status} (${kode})`
+  })
+
+  const chunks = []
+  for (let i = 0; i < lines.length; i += 100) chunks.push(lines.slice(i, i + 100))
+  for (let i = 0; i < chunks.length; i++) {
+    const parts = []
+    if (i === 0 && head) parts.push(head)
+    parts.push(chunks[i].join('\n'))
+    await client.message.send(jid, pusatReply(parts.join('\n\n')))
   }
-  // Komisi diterima downline ini pada rentang (earning jaringan langsungnya).
-  const komisi = db.raw
-    .prepare(
-      `SELECT COALESCE(SUM(nominal),0) AS s FROM mutasi
-        WHERE agen_id = ? AND tipe = 'komisi_masuk' AND created_at >= ? AND created_at < ?`
-    )
-    .get(mitra.id, from, to).s
-  const line = (r, label2) =>
-    r ? `${label2}: ${r.n} trx, omzet ${formatRupiah(r.omzet || 0)}` : ''
-  const head = [`Sukses`, `Gagal`].map((l, i) => line(i === 0 ? sukses : gagal, l)).filter(Boolean).join('\n')
-  await client.message.send(
-    jid,
-    pusatReply(`*Laporan ${label}*\n${head}\nKomisi diterima ${formatRupiah(komisi || 0)}`)
-  )
 }
 
 // ================= REK (mutasi) =================
