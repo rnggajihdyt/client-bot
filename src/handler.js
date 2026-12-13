@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 import { config } from './config.js'
 import { parseCommand, extractText, markRead, senderNumbers, normalizeNohp, displayNohp, toJid } from './utils.js'
-import { getCommand, unknownCommandText } from './commands/registry.js'
+import { getCommand, unknownCommandText, nearestCommand } from './commands/registry.js'
 import { getPrefix } from './settings.js'
 import { parsePpob } from './parse.js'
 import { openDb } from './db.js'
@@ -17,7 +17,7 @@ import { getIcsDb } from './icsuser/db.js'
 import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
-import { handlePusatCommand, isPusatCommand, tryPusatDirectOrder } from './icsuser/commands.js'
+import { handlePusatCommand, isPusatCommand, tryPusatDirectOrder, listPusatCommandNames } from './icsuser/commands.js'
 import { settleWithdraw, rejectWithdraw, wdSettings } from './icsuser/withdraw.js'
 import { getTarik, ensureBotSchema } from './icsuser/ledger.js'
 import { teksLapics } from './icsuser/report.js'
@@ -256,6 +256,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       // Shorthand beli tanpa prefix: "KODE TUJUAN" / "TUJUAN KODE" (juga titik
       // & multi baris), hanya bila kode cocok katalog bot. Mirip tenant.
       if (await tryPusatDirectOrder(pctx)) return
+      // Format tak dikenal untuk kubu pengguna: sarankan command pusat terdekat.
+      const near = nearestCommand(parsed.cmd, listPusatCommandNames())
+      const hint = near ? `Mungkin maksud Anda: ${near.toUpperCase()}` : `Ketik FORMAT untuk daftar format.`
+      await safeSend(client, event.key.remoteJid, `Format tdk dikenal.\nSaran :\n${hint}`, undefined, log)
+      return
     }
 
     // Sesi pusat: menu selalu menu kubu pengguna, bukan menu tenant (TIKET/QRIS)
@@ -392,7 +397,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         else await handleSuper(event, { cmd: '', args: [] })
         return
       }
-      await safeSend(client, event.key.remoteJid, unknownCommandText(prefix), { quote: event }, log)
+      await safeSend(client, event.key.remoteJid, unknownCommandText(prefix, parsed.cmd), { quote: event }, log)
       return
     }
 

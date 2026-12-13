@@ -1111,6 +1111,11 @@ export function isPusatCommand(cmd) {
   return Boolean(cmd && HANDLERS[String(cmd).toLowerCase()])
 }
 
+// Nama command kubu pengguna (untuk rekomendasi format tak dikenal).
+export function listPusatCommandNames() {
+  return Object.keys(HANDLERS)
+}
+
 export async function handlePusatCommand(ctx) {
   const cmd = String(ctx.cmd ?? '').toLowerCase()
   const handler = HANDLERS[cmd]
