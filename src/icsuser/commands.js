@@ -1069,11 +1069,8 @@ function pusatFormats(kind) {
       '• Beli : BELI.KODE.TUJUAN.PIN\n' +
       '• Cek Saldo : SAL\n' +
       '• Cek Harga : CH.KODE\n' +
-      '• Laporan : LAP\n' +
-      '  Rangkuman transaksi + daftar per transaksi.\n' +
-      '  Rentang: HARI / MINGGU / BULAN / TANGGAL (mis LAP.13 utk tgl 13 bulan ini)\n' +
-      '• Mutasi : REK\n' +
-      '  Riwayat saldo kredit/debit (25 terakhir)',
+      '• Laporan : LAP[.HARI|MINGGU|BULAN|TANGGAL] — rangkuman + daftar trx\n' +
+      '• Mutasi : REK — riwayat saldo kredit/debit',
     format2: format2.filter(Boolean).join('\n'),
     format3:
       '*FORMAT 3 (KELOLA DOWNLINE & MARKUP)*\n' +

@@ -14,11 +14,8 @@ const FORMATS = {
 • Cek Saldo : SAL
 • Cek Harga : CH.KODE
 • Cek Trx : CEK[.TUJUAN]
-• Laporan : LAP
-  Rangkuman (Trx/Omzet/Modal/Komisi/Profit) + daftar per transaksi.
-  Rentang: LAP.HARI / LAP.MINGGU / LAP.BULAN / LAP.TANGGAL (mis LAP.13)
-• Mutasi : REK
-  Riwayat saldo kredit/debit
+• Laporan : LAP[.HARI|MINGGU|BULAN|TANGGAL] — rangkuman + daftar trx
+• Mutasi : REK — riwayat saldo kredit/debit
 • Batal Deposit : BTL.IDDEPOSIT.PIN
 
 *(Bisa tanpa PIN, spasi, bolak-balik & multi nomor)*`,
