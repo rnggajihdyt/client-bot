@@ -12,6 +12,7 @@ process.env.OWNERS = '08120001'
 const { openDb } = await import('../src/db.js')
 const { ensureBotSchema } = await import('../src/icsuser/ledger.js')
 const { rekapBot, teksLapics, lastMonthRange, parseRange } = await import('../src/icsuser/report.js')
+const { handlePusatCommand } = await import('../src/icsuser/commands.js')
 
 const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
 ensureBotSchema(db)
@@ -60,4 +61,29 @@ test('lastMonthRange: bulan lalu', () => {
   assert.equal(r.from, '2026-11-01')
   assert.equal(r.to, '2026-12-01')
   assert.equal(r.label, '2026-11')
+})
+
+test('REK: komisi_masuk tidak sejajar di riwayat saldo, muncul saat TUKAR', async () => {
+  // Downline dengan komisi masuk + satu debit beli.
+  const mitra = db.createAgen({ nama: 'M', kota: '', nohp: '0899', seniorId: d1.id, markup: 0, pin: '1234' })
+  db.addMutasi(mitra.id, 'debit', 500, 0, 'Beli X 0811')
+  db.addMutasi(mitra.id, 'komisi_masuk', 200, 0, 'Komisi X dari 0811')
+  // TUKAR memindahkan komisi ke saldo (dua baris: komisi_tukar + kredit).
+  db.addMutasi(mitra.id, 'komisi_tukar', -200, 0, 'TUKAR komisi')
+  db.addMutasi(mitra.id, 'kredit', 200, 200, 'TUKAR komisi ke saldo')
+
+  const sent = []
+  const client = { message: { send: async (_j, t) => sent.push(t) } }
+  await handlePusatCommand({
+    client, event: { key: { remoteJid: 'x' } }, args: [], rawText: '', log: null,
+    sessionId: 'owner', db, icsDb: null, cmd: 'rek',
+    pusatIdentity: { kind: 'downline', agen: db.findAgenById(mitra.id), nohp: '0899' },
+    icsUser: null, pusatReply: (t) => t,
+  })
+  const text = sent.join('\n')
+  // Baris komisi_masuk ("Komisi X dari ...") tidak boleh muncul.
+  assert.doesNotMatch(text, /Komisi X dari/)
+  // TUKAR tetap tampil sebagai kredit saldo.
+  assert.match(text, /TUKAR komisi ke saldo/)
+  assert.match(text, /Beli X 0811/)
 })

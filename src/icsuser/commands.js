@@ -492,8 +492,11 @@ async function cmdRek(ctx) {
     return
   }
   const mitra = pusatIdentity.agen
+  // REK = riwayat saldo (yang benar-benar mengubah saldo): debit/kredit saja.
+  // Komisi masuk tetap di `komisi` (lihat SAL) dan baru muncul di sini saat
+  // ditukar (TUKAR menulis baris kredit "TUKAR komisi ke saldo").
   const rows = db.raw
-    .prepare(`SELECT * FROM mutasi WHERE agen_id = ? ORDER BY id DESC LIMIT 25`)
+    .prepare(`SELECT * FROM mutasi WHERE agen_id = ? AND tipe IN ('debit','kredit') ORDER BY id DESC LIMIT 25`)
     .all(mitra.id)
   if (!rows.length) {
     await client.message.send(jid, pusatReply('Belum ada mutasi'))
