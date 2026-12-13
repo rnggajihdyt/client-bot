@@ -117,6 +117,8 @@ test('LAP downline: daftar transaksi seperti LAP tenant', async () => {
   const mid = db.createAgen({ nama: 'Mid2', kota: '', nohp: '0701', seniorId: r.agenId, markup: 500, pin: '1234' })
   seedOrder('LAP1', { ic: 'U-LAP', agenId: mid.id, harga: 6000, status: 'settled', created: now })
   seedOrder('LAP2', { ic: 'U-LAP', agenId: mid.id, harga: 6000, status: 'failed', created: now })
+  // Komisi diterima mid (dr downline-nya) pada rentang.
+  db.addMutasi(mid.id, 'komisi_masuk', 2000, 0, 'Komisi X dari 0702')
 
   const sent = []
   const client = { message: { send: async (_j, t) => sent.push(t) } }
@@ -134,5 +136,7 @@ test('LAP downline: daftar transaksi seperti LAP tenant', async () => {
   // Downline dapat ringkasan seperti uplink (Trx/Omzet/Modal/Komisi diterima).
   assert.match(text, /Trx: 2/)
   assert.match(text, /Omzet: 12\.000/)
-  assert.match(text, /Komisi diterima/)
+  // Modal = omzet − komisi diterima → 12000 − 2000 = 10000.
+  assert.match(text, /Modal: 10\.000/)
+  assert.match(text, /Komisi diterima: 2\.000/)
 })

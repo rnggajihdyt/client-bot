@@ -470,10 +470,11 @@ async function cmdLap(ctx) {
       `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(s.modal)} ` +
       `Profit: ${formatRupiah(s.profit)}`
   } else if (networkIds) {
-    // Downline: sama model ringkasan, tapi "Profit" diganti komisi yang diterima.
+    // Downline: sama model ringkasan. Modal = omzet − komisi diterima (uang
+    // bersih yang keluar), sehingga Omzet = Modal + Komisi diterima.
     const s = db.raw
       .prepare(
-        `SELECT COUNT(*) AS n, COALESCE(SUM(harga_akhir),0) AS omzet, COALESCE(SUM(modal_bot),0) AS modal
+        `SELECT COUNT(*) AS n, COALESCE(SUM(harga_akhir),0) AS omzet
            FROM order_queue
           WHERE ics_user_id = ? AND agen_id IN (${ph})
             AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?`
@@ -485,8 +486,9 @@ async function cmdLap(ctx) {
           WHERE agen_id = ? AND tipe = 'komisi_masuk' AND created_at >= ? AND created_at < ?`
       )
       .get(pusatIdentity.agen.id, from, to).s
+    const modal = Math.max(0, s.omzet - (komisi || 0))
     head =
-      `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(s.modal)} ` +
+      `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(modal)} ` +
       `Komisi diterima: ${formatRupiah(komisi || 0)}`
   }
 
