@@ -22,7 +22,6 @@ import {
   activeHoldTotal,
   profitTotal,
   profitAvailable,
-  listPendingTarik,
   lastRekening,
   ensureBotSchema,
 } from './ledger.js'
@@ -454,23 +453,45 @@ async function cmdLap(ctx) {
     return
   }
 
-  // Downline: mutasi (debit/komisi) sebagai riwayat.
+  // Downline: samakan modelnya dengan LAP uplink — ringkas agregat dari
+  // transaksi jaringan di bawah downline ini (order_queue), bukan daftar mutasi.
   const mitra = pusatIdentity.agen
-  const rows = db.raw
-    .prepare(`SELECT * FROM mutasi WHERE agen_id = ? ORDER BY id DESC LIMIT 25`)
-    .all(mitra.id)
-  if (!rows.length) {
-    await client.message.send(jid, pusatReply(`Belum ada mutasi (${label})`))
+  const uids = findUplinkIdByAgen(db, mitra.id)
+  if (!uids) {
+    await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
     return
   }
-  const lines = rows.reverse().map((m) => {
-    const d = new Date(m.created_at)
-    const p = (n) => String(n).padStart(2, '0')
-    const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
-    const sign = m.tipe.startsWith('debit') ? '-' : ''
-    return `${when} ${sign}${formatRupiah(m.nominal)} ${m.keterangan}`
-  })
-  await client.message.send(jid, pusatReply(lines.join('\n')))
+  const networkIds = [mitra.id, ...db.descendants(mitra.id)]
+  const ph = networkIds.map(() => '?').join(',')
+  const rows = db.raw
+    .prepare(
+      `SELECT status, COUNT(*) AS n, SUM(harga_akhir) AS omzet
+         FROM order_queue
+        WHERE ics_user_id = ? AND agen_id IN (${ph})
+          AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?
+        GROUP BY status`
+    )
+    .all(uids, ...networkIds, from, to)
+  const sukses = rows.find((r) => r.status === 'settled')
+  const gagal = rows.find((r) => r.status === 'failed')
+  if (!sukses && !gagal) {
+    await client.message.send(jid, pusatReply(`Tidak ada transaksi (${label})`))
+    return
+  }
+  // Komisi diterima downline ini pada rentang (earning jaringan langsungnya).
+  const komisi = db.raw
+    .prepare(
+      `SELECT COALESCE(SUM(nominal),0) AS s FROM mutasi
+        WHERE agen_id = ? AND tipe = 'komisi_masuk' AND created_at >= ? AND created_at < ?`
+    )
+    .get(mitra.id, from, to).s
+  const line = (r, label2) =>
+    r ? `${label2}: ${r.n} trx, omzet ${formatRupiah(r.omzet || 0)}` : ''
+  const head = [`Sukses`, `Gagal`].map((l, i) => line(i === 0 ? sukses : gagal, l)).filter(Boolean).join('\n')
+  await client.message.send(
+    jid,
+    pusatReply(`*Laporan ${label}*\n${head}\nKomisi diterima ${formatRupiah(komisi || 0)}`)
+  )
 }
 
 // ================= REK (mutasi) =================
@@ -479,16 +500,30 @@ async function cmdRek(ctx) {
   const jid = event.key.remoteJid
   ensureBotSchema(db)
   if (pusatIdentity.kind === 'uplink') {
-    // Uplink uang = profit; mutasi = profit_ledger + riwayat tarik.
+    // REK uplink = semua transaksi jaringan di bawahnya (satu uplink = satu rantai).
+    // Sama format dgn REK downline: baris kronologis, kredit + / debit minus.
     const uid = pusatIdentity.user.ics_user_id
-    const profit = db.raw
-      .prepare(`SELECT COALESCE(SUM(amount),0) AS s FROM profit_ledger WHERE ics_user_id = ?`)
-      .get(uid).s
-    const tarik = listPendingTarik(db, uid)
-    const t = tarik.length
-      ? `\nTarik pending: ${tarik.map((p) => `${p.id_tarik} ${formatRupiah(p.nominal)}${p.bank ? ` (${p.bank.toUpperCase()})` : ''}`).join(', ')}`
-      : ''
-    await client.message.send(jid, pusatReply(`Total profit ${formatRupiah(profit)}${t}`))
+    const rows = db.raw
+      .prepare(
+        `SELECT q.*, a.kode AS agen_kode FROM order_queue q
+           LEFT JOIN agen a ON a.id = q.agen_id
+          WHERE q.ics_user_id = ? AND q.status IN ('settled','failed')
+          ORDER BY q.created_at DESC LIMIT 25`
+      )
+      .all(uid)
+    if (!rows.length) {
+      await client.message.send(jid, pusatReply('Belum ada transaksi jaringan'))
+      return
+    }
+    const lines = rows.reverse().map((q) => {
+      const d = new Date(q.created_at)
+      const p = (n) => String(n).padStart(2, '0')
+      const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+      const kode = q.agen_kode ? q.agen_kode : 'UP'
+      const sign = q.status === 'settled' ? '-' : '+'
+      return `${when} ${sign}${formatRupiah(q.harga_akhir)} ${q.status === 'settled' ? 'Beli' : 'Refund'} ${q.produk_kode} ${displayNohp(q.tujuan)} (${kode})`
+    })
+    await client.message.send(jid, pusatReply(lines.join('\n')))
     return
   }
   const mitra = pusatIdentity.agen

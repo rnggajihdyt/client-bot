@@ -13,6 +13,7 @@ const { openDb } = await import('../src/db.js')
 const { ensureBotSchema } = await import('../src/icsuser/ledger.js')
 const { rekapBot, teksLapics, lastMonthRange, parseRange } = await import('../src/icsuser/report.js')
 const { handlePusatCommand } = await import('../src/icsuser/commands.js')
+const { openIcsDb } = await import('../src/icsuser/db.js')
 
 const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
 ensureBotSchema(db)
@@ -86,4 +87,48 @@ test('REK: komisi_masuk tidak sejajar di riwayat saldo, muncul saat TUKAR', asyn
   // TUKAR tetap tampil sebagai kredit saldo.
   assert.match(text, /TUKAR komisi ke saldo/)
   assert.match(text, /Beli X 0811/)
+})
+
+test('REK uplink: menampilkan transaksi jaringan di bawahnya', async () => {
+  const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
+  icsDb.upsertUser({ icsUserId: 'UP9', nama: 'Uplink9', nohp: '081234', pinHash: '$2b$10$x', tokenRef: '' })
+  const now = Date.now()
+  // d1 = root rantai; anaknya mitra A. Order milik uplink UP9.
+  seedOrder('NET1', { ic: 'UP9', agenId: d1.id, harga: 1100, status: 'settled', created: now })
+  seedOrder('NET2', { ic: 'UP9', agenId: d1.id, harga: 1100, status: 'failed', created: now })
+
+  const sent = []
+  const client = { message: { send: async (_j, t) => sent.push(t) } }
+  await handlePusatCommand({
+    client, event: { key: { remoteJid: 'x' } }, args: [], rawText: '', log: null,
+    sessionId: 'owner', db, icsDb, cmd: 'rek',
+    pusatIdentity: { kind: 'uplink', user: icsDb.findByIcsUserId('UP9'), nohp: '081234' },
+    icsUser: icsDb.findByIcsUserId('UP9'), pusatReply: (t) => t,
+  })
+  const text = sent.join('\n')
+  assert.match(text, /Beli X 0811/)
+  assert.match(text, /Refund X 0811/)
+})
+
+test('LAP downline: ringkas agregat seperti uplink', async () => {
+  const now = Date.now()
+  const { ensureUplinkRoot } = await import('../src/icsuser/ledger.js')
+  const r = ensureUplinkRoot(db, { icsUserId: 'U-LAP', nama: 'UpLap' })
+  const mid = db.createAgen({ nama: 'Mid2', kota: '', nohp: '0701', seniorId: r.agenId, markup: 500, pin: '1234' })
+  seedOrder('LAP1', { ic: 'U-LAP', agenId: mid.id, harga: 6000, status: 'settled', created: now })
+  seedOrder('LAP2', { ic: 'U-LAP', agenId: mid.id, harga: 6000, status: 'failed', created: now })
+
+  const sent = []
+  const client = { message: { send: async (_j, t) => sent.push(t) } }
+  await handlePusatCommand({
+    client, event: { key: { remoteJid: 'x' } }, args: [], rawText: '', log: null,
+    sessionId: 'owner', db, icsDb: null, cmd: 'lap',
+    pusatIdentity: { kind: 'downline', agen: db.findAgenById(mid.id), nohp: '0701' },
+    icsUser: null, pusatReply: (t) => t,
+  })
+  const text = sent.join('\n')
+  assert.match(text, /Laporan/)
+  assert.match(text, /Sukses: 1 trx/)
+  assert.match(text, /Gagal: 1 trx/)
+  assert.match(text, /Komisi diterima/)
 })
