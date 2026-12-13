@@ -1070,7 +1070,10 @@ function pusatFormats(kind) {
       '• Cek Saldo : SAL\n' +
       '• Cek Harga : CH.KODE\n' +
       '• Laporan : LAP\n' +
-      '• Mutasi : REK',
+      '  Rangkuman transaksi + daftar per transaksi.\n' +
+      '  Rentang: HARI / MINGGU / BULAN / TANGGAL (mis LAP.13 utk tgl 13 bulan ini)\n' +
+      '• Mutasi : REK\n' +
+      '  Riwayat saldo kredit/debit (25 terakhir)',
     format2: format2.filter(Boolean).join('\n'),
     format3:
       '*FORMAT 3 (KELOLA DOWNLINE & MARKUP)*\n' +
