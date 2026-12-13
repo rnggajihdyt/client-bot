@@ -131,6 +131,8 @@ test('LAP downline: daftar transaksi seperti LAP tenant', async () => {
   assert.match(text, /X\.0811 Rp\.6\.000 @\d{2}\/\d{2}/)
   assert.match(text, /=Sukses/)
   assert.match(text, /=Gagal/)
-  // Downline tanpa ringkasan Trx/Omzet.
-  assert.doesNotMatch(text, /Trx:/)
+  // Downline dapat ringkasan seperti uplink (Trx/Omzet/Modal/Komisi diterima).
+  assert.match(text, /Trx: 2/)
+  assert.match(text, /Omzet: 12\.000/)
+  assert.match(text, /Komisi diterima/)
 })

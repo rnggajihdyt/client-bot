@@ -455,7 +455,7 @@ async function cmdLap(ctx) {
     return
   }
 
-  // Ringkasan untuk uplink (analog admin tenant).
+  // Ringkasan untuk uplink (analog admin tenant): Trx/Omzet/Modal/Profit.
   let head = ''
   if (pusatIdentity.kind === 'uplink') {
     const s = db.raw
@@ -469,6 +469,25 @@ async function cmdLap(ctx) {
     head =
       `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(s.modal)} ` +
       `Profit: ${formatRupiah(s.profit)}`
+  } else if (networkIds) {
+    // Downline: sama model ringkasan, tapi "Profit" diganti komisi yang diterima.
+    const s = db.raw
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(harga_akhir),0) AS omzet, COALESCE(SUM(modal_bot),0) AS modal
+           FROM order_queue
+          WHERE ics_user_id = ? AND agen_id IN (${ph})
+            AND status IN ('settled','failed') AND created_at >= ? AND created_at < ?`
+      )
+      .get(uid, ...networkIds, from, to)
+    const komisi = db.raw
+      .prepare(
+        `SELECT COALESCE(SUM(nominal),0) AS s FROM mutasi
+          WHERE agen_id = ? AND tipe = 'komisi_masuk' AND created_at >= ? AND created_at < ?`
+      )
+      .get(pusatIdentity.agen.id, from, to).s
+    head =
+      `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(s.modal)} ` +
+      `Komisi diterima: ${formatRupiah(komisi || 0)}`
   }
 
   const lines = rows.reverse().map((q) => {

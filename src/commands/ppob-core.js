@@ -524,12 +524,11 @@ register({
       return
     }
 
-    // Ringkasan singkat hanya untuk admin (mitra fokus ke daftar).
+    // Ringkasan singkat untuk semua (admin & mitra/jaringan), seperti model LAP uplink.
     const sum = db.profitSummary({ agenIds, from, to })
-    const head = isAdmin
-      ? `Trx: ${sum.trx} Omzet: ${formatRupiah(sum.omzet)} Modal: ${formatRupiah(sum.modal)} ` +
-        `Komisi Jaringan: ${formatRupiah(sum.komisi)} Profit: ${formatRupiah(sum.profit)}`
-      : ''
+    const head =
+      `Trx: ${sum.trx} Omzet: ${formatRupiah(sum.omzet)} Modal: ${formatRupiah(sum.modal)} ` +
+      `Komisi Jaringan: ${formatRupiah(sum.komisi)} Profit: ${formatRupiah(sum.profit)}`
 
     const chunks = chunkLines(rows.map(transaksiLine), LAP_PER_MSG)
     for (let i = 0; i < chunks.length; i++) {

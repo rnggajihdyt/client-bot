@@ -592,7 +592,7 @@ test('LAP admin: seluruh session (Omzet = Modal + Komisi Jaringan + Profit)', as
 
 test('LAP uplink: jaringannya sendiri & TUKAR tidak menghapus histori komisi di LAP', async () => {
   const r = await say('628222', 'LAP.BULAN')
-  assert.doesNotMatch(r, /Trx: /) // mitra: langsung daftar transaksi
+  assert.match(r, /Trx: /) // mitra jaringan (punya downline) dapat ringkasan
   assert.match(r, /PULSA10\.081234567 Rp\.11\.000 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
 })
 
