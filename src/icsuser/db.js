@@ -30,7 +30,17 @@ CREATE INDEX IF NOT EXISTS idx_ics_user_nomor_user ON ics_user_nomor(ics_user_id
 
 CREATE TABLE IF NOT EXISTS oauth_state (
   state TEXT PRIMARY KEY,
-  pin_hash TEXT NOT NULL,
+  pin_hash TEXT NOT NULL DEFAULT '',
+  ics_user_id TEXT NOT NULL DEFAULT '',
+  ics_nohp TEXT NOT NULL DEFAULT '',
+  nohp TEXT NOT NULL DEFAULT '',
+  nama TEXT NOT NULL DEFAULT '',
+  kode_reseller TEXT NOT NULL DEFAULT '',
+  token_ref TEXT NOT NULL DEFAULT '',
+  otp_hash TEXT NOT NULL DEFAULT '',
+  otp_until TEXT NOT NULL DEFAULT '',
+  otp_try INTEGER NOT NULL DEFAULT 0,
+  step TEXT NOT NULL DEFAULT 'start',
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
@@ -144,12 +154,14 @@ export function openIcsDb(path) {
   }
 
   // ---- OAuth state: sekali pakai, TTL 10 menit ----
-  db.createState = (pinHash, ttlMs = STATE_TTL_MS) => {
+  // Baris 'start' hanya membawa state untuk ditanam di redirect_uri. Setelah
+  // callback, bot membuat baris sesi OTP ('otp' → 'pin') yang dipakai form web.
+  db.createState = (ttlMs = STATE_TTL_MS) => {
     const state = randomBytes(32).toString('hex')
     const now = Date.now()
     raw
-      .prepare(`INSERT INTO oauth_state (state, pin_hash, created_at, expires_at) VALUES (?, ?, ?, ?)`)
-      .run(state, pinHash, new Date(now).toISOString(), new Date(now + ttlMs).toISOString())
+      .prepare(`INSERT INTO oauth_state (state, step, created_at, expires_at) VALUES (?, 'start', ?, ?)`)
+      .run(state, new Date(now).toISOString(), new Date(now + ttlMs).toISOString())
     return state
   }
 
@@ -161,6 +173,59 @@ export function openIcsDb(path) {
     if (Date.parse(row.expires_at) < Date.now()) return undefined
     return row
   }
+
+  // Sesi OTP/PIN setelah identitas ICS diketahui (pasca callback).
+  db.createOtpSession = ({ icsUserId, nohp, nama = '', kodeReseller = '', tokenRef = '', ttlMs = STATE_TTL_MS }) => {
+    const sid = randomBytes(32).toString('hex')
+    const now = Date.now()
+    raw
+      .prepare(
+        `INSERT INTO oauth_state (state, step, ics_user_id, ics_nohp, nohp, nama, kode_reseller, token_ref, created_at, expires_at)
+         VALUES (?, 'otp', ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        sid,
+        String(icsUserId ?? ''),
+        String(nohp ?? ''),
+        String(nohp ?? ''),
+        String(nama ?? ''),
+        String(kodeReseller ?? ''),
+        String(tokenRef ?? ''),
+        new Date(now).toISOString(),
+        new Date(now + ttlMs).toISOString()
+      )
+    return sid
+  }
+
+  // Baca sesi (tak menghapus). Kedaluwarsa dihapus lalu undefined.
+  db.getSession = (sid) => {
+    const row = raw.prepare(`SELECT * FROM oauth_state WHERE state = ?`).get(String(sid ?? ''))
+    if (!row) return undefined
+    if (Date.parse(row.expires_at) < Date.now()) {
+      raw.prepare(`DELETE FROM oauth_state WHERE state = ?`).run(row.state)
+      return undefined
+    }
+    return row
+  }
+
+  db.setSessionOtp = (sid, otpHash, otpUntil) =>
+    raw
+      .prepare(`UPDATE oauth_state SET otp_hash = ?, otp_until = ?, otp_try = 0 WHERE state = ?`)
+      .run(String(otpHash ?? ''), String(otpUntil ?? ''), String(sid))
+
+  db.incOtpTry = (sid) =>
+    raw.prepare(`UPDATE oauth_state SET otp_try = otp_try + 1 WHERE state = ?`).run(String(sid))
+
+  db.setSessionNumber = (sid, nohp) =>
+    raw.prepare(`UPDATE oauth_state SET nohp = ? WHERE state = ?`).run(String(nohp ?? ''), String(sid))
+
+  db.setSessionStep = (sid, step, pinHash = '') =>
+    raw
+      .prepare(`UPDATE oauth_state SET step = ?, pin_hash = ? WHERE state = ?`)
+      .run(String(step), String(pinHash ?? ''), String(sid))
+
+  db.deleteSession = (sid) => raw.prepare(`DELETE FROM oauth_state WHERE state = ?`).run(String(sid))
+
 
   // ---- identitas ----
   db.findByIcsUserId = (icsUserId) =>

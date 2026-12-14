@@ -73,22 +73,20 @@ test('db: nomor terikat akun lain → tolak, jangan timpa', () => {
 
 test('db: state sekali pakai + kedaluwarsa ditolak', () => {
   const db = openIcsDb(DB)
-  const s = db.createState('scrypt$salt$hash', 1000)
+  const s = db.createState(1000)
   const row = db.consumeState(s)
   assert.ok(row)
-  assert.equal(row.pin_hash, 'scrypt$salt$hash')
+  assert.equal(row.step, 'start')
   // kedua kalinya → undefined
   assert.equal(db.consumeState(s), undefined)
   // expired
-  const exp = db.createState('scrypt$salt$hash', -5)
+  const exp = db.createState(-5)
   assert.equal(db.consumeState(exp), undefined)
   db.close()
 })
 
-test('oauth: buildStartUrl butuh PIN valid + redirect ke halaman /sso ICS', () => {
+test('oauth: buildStartUrl redirect ke halaman /sso ICS (tanpa PIN)', () => {
   const db = openIcsDb(DB)
-  const bad = buildStartUrl(db, { pin: '12' })
-  assert.equal(bad.ok, false)
   const env = {
     BOT_PUBLIC_URL: 'https://bot.example.com',
     ICS_SSO_BASE: 'https://api.ics-store.my.id',
@@ -97,7 +95,7 @@ test('oauth: buildStartUrl butuh PIN valid + redirect ke halaman /sso ICS', () =
   // inject env untuk oauthEnv
   const prev = { ...process.env }
   Object.assign(process.env, env)
-  const out = buildStartUrl(db, { pin: '1234' })
+  const out = buildStartUrl(db)
   assert.ok(out.ok)
   assert.ok(out.url.startsWith('https://apps-ku.com/sso?'))
   assert.ok(out.url.includes('client=bot'))
@@ -147,7 +145,7 @@ test('oauth: nomor owner (OWNERS) ditolak sebagai uplink', async () => {
   const prevOwners = process.env.OWNERS
   process.env.OWNERS = '6285642927473'
   try {
-    const state = db.createState('scrypt$salt$hash')
+    const state = db.createState()
     const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
     assert.equal(out.ok, false)
     assert.equal(out.status, 409)
@@ -181,10 +179,12 @@ test('oauth: nomor non-owner tetap boleh diikat', async () => {
   const prevOwners = process.env.OWNERS
   process.env.OWNERS = '6285642927473'
   try {
-    const state = db.createState('scrypt$salt$hash')
+    const state = db.createState()
     const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
     assert.equal(out.ok, true)
-    assert.equal(out.user.wa_nohp, '08111222333')
+    assert.equal(out.sent, false) // tanpa client __waRuntime, kirim gagal → lewati
+    assert.ok(out.sid)
+    assert.equal(out.nohp, '08111222333')
   } finally {
     globalThis.fetch = origFetch
     if (prevOwners === undefined) delete process.env.OWNERS
