@@ -63,6 +63,9 @@ export function createRuntime(logger) {
   const STABLE_MS = 120_000
   const GIVE_UP_MS = 180_000
   const health = new Map() // sessionId -> { since, open, stableAt }
+  // Ekspos ke webhook/health endpoint: `open` = socket WA benar-benar terbuka
+  // (di-set dari event 'connection'), bukan sekadar klien terdaftar.
+  api.health = health
   const markOpen = (sessionId, open) => {
     const now = Date.now()
     const h = health.get(sessionId) ?? { since: now, open: false, stableAt: null }

@@ -376,7 +376,8 @@ export async function handleOAuthRequest(db, req, res, logger) {
     }
     logger?.info?.({ icsUserId: out.sid ? 'pending' : '' }, 'OAuth callback: OTP dikirim')
     if (!out.sent) logger?.warn?.({ nohp: maskNohp(out.nohp) }, 'OTP gagal terkirim (nomor/klien?)')
-    return sendHtml(res, 200, otpPage(out.sid, { nohp: out.nohp, cooldown: 60 })), true
+    const err = out.sent ? '' : 'Bot pusat sedang offline (sesi WhatsApp tidak terhubung), OTP tidak terkirim. Coba lagi saat bot aktif, atau ganti nomor.'
+    return sendHtml(res, 200, otpPage(out.sid, { nohp: out.nohp, cooldown: 60, error: err })), true
   }
 
   // ---- Halaman OTP ----

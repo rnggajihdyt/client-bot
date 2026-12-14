@@ -9,6 +9,7 @@ import { expireTickets } from './commands/deposit.js'
 import { formatRupiah } from './money.js'
 import { toJid, displayNohp } from './utils.js'
 import { getIcsDb } from './icsuser/db.js'
+import { getSession as getRegistrySession } from './registry.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
@@ -116,6 +117,30 @@ export function verifyBotSignature(raw, signature) {
 // Sesi pusat = bootstrap owner (PRD #11.15). Bot menyimpan order di DB sesi ini.
 function pusatSessionId() {
   return config.sessionId
+}
+
+// Status nyata Bot Pusat untuk dashboard ICS. `ready` HANYA benar bila socket
+// WhatsApp sesi pusat benar-benar terbuka saat ini (bisa terima/kirim pesan).
+// Proses hidup tapi sesi logout/pairing → ready=false. Dipakai gate tombol OAuth
+// di ICS supaya tidak melempar reseller ke bot yang tak bisa melayani.
+export function botHealth() {
+  const id = pusatSessionId()
+  const h = globalThis.__waRuntime?.health?.get?.(id)
+  const open = Boolean(h?.open)
+  const status = getRegistrySession(id)?.status || 'off'
+  const wa = open ? 'online' : status === 'pairing' || status === 'pairing_hold' ? 'pairing' : 'offline'
+  return {
+    ok: true,
+    ready: open,
+    ts: new Date().toISOString(),
+    pusat: {
+      sessionId: id,
+      wa,
+      open,
+      status,
+      processUptimeMs: Math.round((process.uptime?.() ?? 0) * 1000),
+    },
+  }
 }
 
 // Deposit webhook (US-009/FR-14): TANPA HMAC, cukup `X-Global-Secret`. Event
@@ -306,6 +331,11 @@ export function startWebhookServer(logger) {
           res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false }))
         }
       })
+      return
+    }
+    // Health publik Bot Pusat: dipakai dashboard ICS untuk gate OAuth.
+    if (req.method === 'GET' && url.pathname === '/bot/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(botHealth()))
       return
     }
     if (req.method !== 'POST' || !url.pathname.startsWith('/webhook/')) {
