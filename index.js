@@ -1,5 +1,7 @@
 import { createPinoLogger } from 'zapo-js'
 import { createInterface } from 'node:readline/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync } from 'node:fs'
 import { config } from './src/config.js'
 import { openRegistry, closeRegistry, listSessions, isBootstrapSession } from './src/registry.js'
 import { createRuntime } from './src/runtime.js'
@@ -16,11 +18,30 @@ import { startCatalogSyncCron } from './src/catalog.js'
 
 const logger = await createPinoLogger({ level: config.logLevel, pretty: true })
 
+// Kredensial sesi pusat sudah tersimpan = bot akan resume, bukan pairing baru.
+// Dalam kondisi ini prompt tidak perlu (kode tidak akan diminta).
+function pusatSudahTerhubung() {
+  try {
+    if (!existsSync(config.storePath)) return false
+    const db = new DatabaseSync(config.storePath, { readOnly: true })
+    try {
+      return Boolean(
+        db.prepare('SELECT 1 AS x FROM auth_credentials WHERE session_id = ?').get(config.sessionId)
+      )
+    } finally {
+      db.close()
+    }
+  } catch {
+    return false
+  }
+}
+
 // Mode & nomor pairing biasanya di .env, tetapi saat dijalankan di terminal
 // lebih cepat ditanya langsung. Enter kosong memakai nilai .env/default.
 // Non-TTY (pm2, CI, node --test) tidak ditanya supaya tidak menggantung.
 async function askPairing() {
   if (!process.stdin.isTTY) return
+  if (pusatSudahTerhubung()) return
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
     const mode = (await rl.question(`Mode pairing [code/qr/both] (${config.pairingMode}): `))
