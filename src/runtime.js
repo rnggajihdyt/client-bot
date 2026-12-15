@@ -276,7 +276,17 @@ export function createRuntime(logger) {
     const onHold = () => getSession(sessionId)?.status === 'pairing_hold'
 
     client.on('auth_qr', ({ qr, ttlMs }) => {
-      if (!phone()) {
+      const mode = config.pairingMode
+      if (!phone() || mode === 'qr') {
+        if (!phone() && mode === 'code') {
+          logger.warn({ sessionId }, 'PAIRING_MODE=code tanpa nomor pairing — isi PAIRING_PHONE atau pakai SESION.<id>.<wa>.<admin>')
+          deliverOwner(
+            sessionId,
+            `Session ${sessionId} butuh kode pairing, tetapi nomor WA-nya belum diatur.\n` +
+              `Set PAIRING_PHONE di .env atau kirim SESION.${sessionId}.<nomor_wa>.<nomor_admin>.`
+          )
+          return
+        }
         logger.info({ sessionId }, `QR valid for ${ttlMs}ms — scan from WhatsApp → Linked devices`)
         qrcode.generate(qr, { small: true })
         return
@@ -362,7 +372,7 @@ export function createRuntime(logger) {
     // Setelah MAX_CODES kode kedaluwarsa tanpa tertaut, sesi ditahan: menunggu
     // admin siap, bukan mengirim kode baru terus-menerus.
     client.on('auth_pairing_required', ({ forceManual } = {}) => {
-      if (!phone()) return
+      if (!phone() || config.pairingMode === 'qr') return
       if (forceManual) requested = false
       if (requested) return
       if (onHold()) return

@@ -10,11 +10,12 @@ const MAX_CODES = 1
 const PAIRING_REBUILD_MS = 15 * 60 * 1000
 const RATE_LIMIT_BACKOFF_MS = [5, 15, 30].map((m) => m * 60_000)
 
-function createFlow({ phone = '628111', status = 'pairing', fail = () => '', strikes = new Map() } = {}) {
+function createFlow({ phone = '628111', status = 'pairing', fail = () => '', strikes = new Map(), mode = 'both' } = {}) {
   let requested = false
   let attempts = 0
   let codes = 0
   let timerMs = null
+  let qr = 0
   const alerts = [] // target pesan "menunggu SESION": selalu owner pusat
   const held = () => status === 'pairing_hold'
   const sent = []
@@ -46,12 +47,21 @@ function createFlow({ phone = '628111', status = 'pairing', fail = () => '', str
   }
   const emit = (event, payload = {}) => {
     if (event === 'auth_qr') {
-      if (!phone || requested || held()) return
+      if (!phone || mode === 'qr') {
+        if (!phone && mode === 'code') {
+          alerts.push('owner') // mode code tanpa nomor: tidak pernah render QR
+          return
+        }
+        qr += 1
+        return
+      }
+      if (requested || held()) return
       requested = true
       attempts = 0
       request()
     }
     if (event === 'auth_pairing_required') {
+      if (!phone || mode === 'qr') return
       if (payload.forceManual) requested = false
       if (requested || held()) return
       if (payload.forceManual && codes >= MAX_CODES) {
@@ -87,7 +97,7 @@ function createFlow({ phone = '628111', status = 'pairing', fail = () => '', str
       status === 'pairing_hold' ? false : !(status === 'pairing' && now - since <= PAIRING_REBUILD_MS),
     status: () => status,
     alerts: () => alerts,
-    stats: () => ({ attempts, rateLimited: strikes.get('s') ?? 0, timerMs, sent: sent.length }),
+    stats: () => ({ attempts, rateLimited: strikes.get('s') ?? 0, timerMs, sent: sent.length, qr }),
   }
 }
 
@@ -101,6 +111,23 @@ test('first auth_qr with a known phone requests the pairing code once', () => {
 test('auth_qr without a phone falls back to QR (no code request)', () => {
   const f = createFlow({ phone: '' })
   f.emit('auth_qr')
+  assert.equal(f.stats().sent, 0)
+  assert.equal(f.stats().qr, 1)
+})
+
+test('PAIRING_MODE=code tanpa nomor tidak pernah menampilkan QR, hanya peringatan', () => {
+  const f = createFlow({ phone: '', mode: 'code' })
+  f.emit('auth_qr')
+  assert.equal(f.stats().qr, 0)
+  assert.equal(f.stats().sent, 0)
+  assert.deepEqual(f.alerts(), ['owner'])
+})
+
+test('PAIRING_MODE=qr memakai QR walau nomor dikenal, tidak minta kode', () => {
+  const f = createFlow({ mode: 'qr' })
+  f.emit('auth_qr')
+  f.emit('auth_pairing_required', { forceManual: true })
+  assert.equal(f.stats().qr, 1)
   assert.equal(f.stats().sent, 0)
 })
 

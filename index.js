@@ -1,4 +1,5 @@
 import { createPinoLogger } from 'zapo-js'
+import { createInterface } from 'node:readline/promises'
 import { config } from './src/config.js'
 import { openRegistry, closeRegistry, listSessions, isBootstrapSession } from './src/registry.js'
 import { createRuntime } from './src/runtime.js'
@@ -14,6 +15,30 @@ import { startReportServer } from './src/reportweb.js'
 import { startCatalogSyncCron } from './src/catalog.js'
 
 const logger = await createPinoLogger({ level: config.logLevel, pretty: true })
+
+// Mode & nomor pairing biasanya di .env, tetapi saat dijalankan di terminal
+// lebih cepat ditanya langsung. Enter kosong memakai nilai .env/default.
+// Non-TTY (pm2, CI, node --test) tidak ditanya supaya tidak menggantung.
+async function askPairing() {
+  if (!process.stdin.isTTY) return
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const mode = (await rl.question(`Mode pairing [code/qr/both] (${config.pairingMode}): `))
+      .trim()
+      .toLowerCase()
+    if (['code', 'qr', 'both'].includes(mode)) config.pairingMode = mode
+
+    const phone = (
+      await rl.question(`Nomor WA bot, angka 62... (${config.pairingPhone || 'kosong = QR'}): `)
+    )
+      .trim()
+      .replace(/\D/g, '')
+    if (phone) config.pairingPhone = phone
+  } finally {
+    rl.close()
+  }
+}
+await askPairing()
 
 // Session registry: which WA numbers exist + their pairing phone.
 const registryPath = `${config.sessionDir}/_registry.sqlite`
