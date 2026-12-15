@@ -11,107 +11,99 @@ process.env.ICS_USERS_PATH = join(dir, 'ics_users.sqlite')
 
 const { openDb } = await import('../src/db.js')
 const { openIcsDb } = await import('../src/icsuser/db.js')
-const { recordProfit, profitTotal, profitAvailable, lastRekening } = await import('../src/icsuser/ledger.js')
-const { wdSettings, requestWithdraw, settleWithdraw, rejectWithdraw, expireWithdraws } = await import(
-  '../src/icsuser/withdraw.js'
-)
+const { recordProfit, profitTotal, profitAvailable } = await import('../src/icsuser/ledger.js')
+const { requestWithdraw } = await import('../src/icsuser/withdraw.js')
 const { handlePusatCommand } = await import('../src/icsuser/commands.js')
 
 const db = openDb(join(dir, 'sessions', 'pusat.sqlite'))
 const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
 
-const U = 'UF1'
-icsDb.upsertUser({ icsUserId: U, nama: 'Up', nohp: '08121111', pinHash: '$2b$10$x', tokenRef: '' })
 db.setSetting('wd_min', 0)
 
-test('saldo hold: TARIK men-hold profit, profitAvailable turun', () => {
-  recordProfit(db, { icsUserId: U, amount: 5000 })
-  assert.equal(profitTotal(db, U), 5000)
-  assert.equal(profitAvailable(db, U), 5000)
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 3000, norek: '1234567890' })
+test('TARIK menukar profit jadi saldo ICS (instant settle)', async () => {
+  const uid = 'TW1'
+  recordProfit(db, { icsUserId: uid, amount: 5000 })
+  const calls = []
+  const r = await requestWithdraw(db, {
+    icsUserId: uid, nominal: 3000,
+    convert: async (p) => { calls.push(p) },
+  })
   assert.ok(r.ok)
   assert.equal(r.net, 3000)
-  assert.equal(profitAvailable(db, U), 2000) // 5000 - 3000 hold
-  assert.equal(profitTotal(db, U), 5000) // belum turun sampai KTARIK
-  assert.equal(lastRekening(db, U).norek, '1234567890')
+  assert.deepEqual(calls, [{ refid: r.idTarik, amount: 3000 }])
+  assert.equal(profitTotal(db, uid), 2000) // profit langsung didebit
+  assert.equal(profitAvailable(db, uid), 2000)
+  const row = db.raw.prepare(`SELECT * FROM tarik_hold WHERE id_tarik = ?`).get(r.idTarik)
+  assert.equal(row.status, 'settled')
+  assert.equal(row.bank, 'SALDO-ICS')
 })
 
-test('TARIK melebihi profit tersedia ditolak', () => {
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 9000, norek: '1234567890' })
+test('TARIK melebihi profit tersedia ditolak', async () => {
+  const uid = 'TW2'
+  recordProfit(db, { icsUserId: uid, amount: 1000 })
+  const r = await requestWithdraw(db, { icsUserId: uid, nominal: 9000, convert: async () => {} })
   assert.equal(r.ok, false)
   assert.match(r.error, /tersedia/)
 })
 
-test('di bawah minimum ditolak', () => {
+test('di bawah minimum ditolak', async () => {
+  const uid = 'TW3'
+  recordProfit(db, { icsUserId: uid, amount: 5000 })
   db.setSetting('wd_min', 10000)
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 100, norek: '1234567890' })
+  const r = await requestWithdraw(db, { icsUserId: uid, nominal: 100, convert: async () => {} })
   db.setSetting('wd_min', 0)
   assert.equal(r.ok, false)
   assert.match(r.error, /Minimum/)
 })
 
-test('KTARIK: profit turun + hold lepas', () => {
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 1000, bank: 'BCA', norek: '999' })
-  assert.ok(r.ok)
-  const s = settleWithdraw(db, r.idTarik)
-  assert.ok(s.ok)
-  assert.equal(profitTotal(db, U), 4000) // 5000 - 1000
-  // hold 3000 awal + hold 1000 baru; yg 1000 sudah settled, sisa pending 3000
-  assert.equal(profitAvailable(db, U), 1000)
-})
-
-test('BTARIK: hold lepas tanpa turunkan profit', () => {
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 500, norek: '999' })
-  assert.ok(r.ok)
-  const before = profitTotal(db, U)
-  const j = rejectWithdraw(db, r.idTarik)
-  assert.ok(j.ok)
-  assert.equal(profitTotal(db, U), before)
-})
-
-test('kedaluwarsa: hold lepas tanpa turunkan profit', () => {
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 200, norek: '999' })
-  assert.ok(r.ok)
-  const before = profitTotal(db, U)
-  const future = Date.now() + wdSettings(db).expireMs + 1000
-  const exp = expireWithdraws(db, { now: () => future })
-  assert.ok(exp.length >= 1)
-  assert.equal(profitTotal(db, U), before)
-  // semua pending kedaluwarsa → hold lepas semua, tersedia = total = 4000
-  assert.equal(profitAvailable(db, U), 4000)
-})
-
-test('fee dipotong, net = nominal - fee', () => {
+test('fee dipotong, saldo ICS masuk = net, profit turun penuh', async () => {
+  const uid = 'TW4'
+  recordProfit(db, { icsUserId: uid, amount: 10000 })
   db.setSetting('wd_fee', 2500)
   db.setSetting('wd_min', 1000)
-  const r = requestWithdraw(db, { icsUserId: U, nominal: 3000, norek: '999' })
+  const calls = []
+  const r = await requestWithdraw(db, {
+    icsUserId: uid, nominal: 3000,
+    convert: async (p) => { calls.push(p) },
+  })
   assert.ok(r.ok)
   assert.equal(r.fee, 2500)
   assert.equal(r.net, 500)
+  assert.equal(calls[0].amount, 500) // ICS hanya dikredit net
+  assert.equal(profitTotal(db, uid), 7000) // 10000 - 3000
   db.setSetting('wd_fee', 0)
 })
 
-test('whitelist bank: kosong = bebas, terisi = hanya bank terdaftar (case-insensitive)', () => {
-  recordProfit(db, { icsUserId: U, amount: 10_000 }) // sediakan profit untuk tes ini
-  db.setSetting('wd_min', 0)
-  db.setSetting('wd_banks', '')
-  assert.deepEqual(wdSettings(db).banks, [])
-  // bebas: bank apa pun diterima, termasuk kosong
-  assert.ok(requestWithdraw(db, { icsUserId: U, nominal: 200, bank: 'GOPAY', norek: '999' }).ok)
+test('gagal kredit ICS: hold dilepas, profit utuh', async () => {
+  const uid = 'TW5'
+  recordProfit(db, { icsUserId: uid, amount: 5000 })
+  const r = await requestWithdraw(db, {
+    icsUserId: uid, nominal: 3000,
+    convert: async () => { throw new Error('jaringan') },
+  })
+  assert.equal(r.ok, false)
+  assert.match(r.error, /Gagal menukar/)
+  assert.equal(profitTotal(db, uid), 5000)
+  const rows = db.raw.prepare(`SELECT * FROM tarik_hold WHERE ics_user_id = ?`).all(uid)
+  assert.equal(rows.length, 0) // baris hold dibuang, id/refid dipakai ulang
+})
 
-  db.setSetting('wd_banks', 'BCA,BNI')
-  assert.deepEqual(wdSettings(db).banks, ['BCA', 'BNI'])
-  // bank diizinkan (huruf kecil dinormalkan)
-  assert.ok(requestWithdraw(db, { icsUserId: U, nominal: 200, bank: 'bca', norek: '999' }).ok)
-  // bank tak terdaftar ditolak
-  const bad = requestWithdraw(db, { icsUserId: U, nominal: 200, bank: 'DANA', norek: '999' })
+test('ulang TARIK setelah gagal memakai refid sama (idempoten)', async () => {
+  const uid = 'TW6'
+  recordProfit(db, { icsUserId: uid, amount: 5000 })
+  const seen = []
+  let first = true
+  const convert = async (p) => {
+    seen.push(p.refid)
+    if (first) { first = false; throw new Error('timeout') }
+    return { success: true }
+  }
+  const bad = await requestWithdraw(db, { icsUserId: uid, nominal: 2000, convert })
   assert.equal(bad.ok, false)
-  assert.match(bad.error, /tidak diizinkan/)
-  // bank kosong ditolak saat whitelist aktif
-  const empty = requestWithdraw(db, { icsUserId: U, nominal: 200, norek: '999' })
-  assert.equal(empty.ok, false)
-  assert.match(empty.error, /wajib/i)
-  db.setSetting('wd_banks', '')
+  const good = await requestWithdraw(db, { icsUserId: uid, nominal: 2000, convert })
+  assert.ok(good.ok)
+  assert.deepEqual(seen, [good.idTarik, good.idTarik]) // refid sama → ICS tak kredit dua kali
+  assert.equal(profitTotal(db, uid), 3000) // debit sekali
 })
 
 test('DAFTAR: balasan sebut kode induk (uplink & downline)', async () => {

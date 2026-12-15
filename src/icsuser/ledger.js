@@ -167,10 +167,10 @@ export function profitTotal(db, icsUserId) {
     .get(String(icsUserId)).s
 }
 
-// ---- tarik profit uplink (hold profit_pending) ----
-// Model (PRD #11.5 / FR-5b): TARIK me-hold nominal; profit tersedia =
-// total profit - SUM pending. KTARIK = turunkan profit (debit ledger) + lepas
-// hold; BTARIK / kedaluwarsa = lepas hold tanpa turunkan profit.
+// ---- tarik profit uplink (tukar jadi saldo ICS) ----
+// TARIK me-hold nominal lebih dulu; profit tersedia = total profit - SUM
+// pending. Setelah saldo ICS dikreditkan, profit didebit dan hold ditutup
+// `settled` (lihat withdraw.js).
 
 export function pendingTarikTotal(db, icsUserId) {
   ensureBotSchema(db)
@@ -181,26 +181,6 @@ export function pendingTarikTotal(db, icsUserId) {
 
 export function profitAvailable(db, icsUserId) {
   return Math.max(0, profitTotal(db, icsUserId) - pendingTarikTotal(db, icsUserId))
-}
-
-export function getTarik(db, idTarik) {
-  ensureBotSchema(db)
-  return db.raw.prepare(`SELECT * FROM tarik_hold WHERE id_tarik = ?`).get(String(idTarik))
-}
-
-export function listPendingTarik(db, icsUserId) {
-  ensureBotSchema(db)
-  return db.raw
-    .prepare(`SELECT * FROM tarik_hold WHERE ics_user_id = ? AND status = 'pending' ORDER BY id`)
-    .all(String(icsUserId))
-}
-
-// Rekening tujuan terakhir uplink (kosong bila belum pernah tarik).
-export function lastRekening(db, icsUserId) {
-  ensureBotSchema(db)
-  return db.raw
-    .prepare(`SELECT bank, norek FROM uplink_rekening WHERE ics_user_id = ?`)
-    .get(String(icsUserId))
 }
 
 // ---- root rantai per uplink ----

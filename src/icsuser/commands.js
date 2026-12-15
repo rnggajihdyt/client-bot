@@ -22,10 +22,9 @@ import {
   activeHoldTotal,
   profitTotal,
   profitAvailable,
-  lastRekening,
   ensureBotSchema,
 } from './ledger.js'
-import { wdSettings, requestWithdraw } from './withdraw.js'
+import { requestWithdraw } from './withdraw.js'
 import { placeBotOrder } from './order.js'
 import { parseOrderBatch } from '../commands/supplier.js'
 import { getQueue } from './queue.js'
@@ -720,85 +719,48 @@ export async function tryPusatDirectOrder(ctx) {
   return true
 }
 
-// ================= TARIK (uplink, dari profit) =================
-// TARIK.<nominal>.<BANK>.<NOREK>.<PIN> atau TARIK.<nominal>.<PIN> (rekening
-// terakhir). Bank diambil dari token non-angka di antara nominal & PIN; norek
-// = gabungan token angka. Nominal di-hold (profit_pending) lalu tiket dikirim
-// ke owner. Owner KTARIK/BTARIK; kedaluwarsa otomatis (wd_expire).
+// ================= TARIK (uplink: profit -> saldo ICS) =================
+// TARIK.NOMINAL.PIN. Profit uplink ditukar menjadi saldo di ICS lewat endpoint
+// bot /profit/convert; tanpa tiket/owner, tanpa rekening bank. Fee & minimum
+// tetap. Gagal kredit = hold dilepas, profit utuh.
 async function cmdTarik(ctx) {
   const { client, event, db, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
   if (pusatIdentity.kind !== 'uplink') {
-    await client.message.send(jid, pusatReply('Ajuan tarik hanya untuk akun uplink.'))
+    await client.message.send(jid, pusatReply('Tarik profit hanya untuk akun uplink.'))
+    return
+  }
+  if (args.length < 2) {
+    await client.message.send(jid, pusatReply('Gunakan format: TARIK.NOMINAL.PIN'))
     return
   }
   const uid = pusatIdentity.user.ics_user_id
-  if (args.length < 2) {
-    await client.message.send(jid, pusatReply('Gunakan format: TARIK.NOMINAL.BANK.NOREK.PIN atau TARIK.NOMINAL.PIN'))
-    return
-  }
   const nominal = parseNumber(args[0])
-  // PIN = arg terakhir; sisanya antara nominal & PIN = bank + norek.
   const pin = args[args.length - 1]
   if (!verifyPin(pin, pusatIdentity.user?.pin_hash)) {
     await client.message.send(jid, pusatReply(PIN_SALAH))
     return
   }
-  const middle = args.slice(1, -1)
-  let bank = ''
-  const norekParts = []
-  for (const tok of middle) {
-    if (/^\d+$/.test(tok)) norekParts.push(tok)
-    else bank = `${bank} ${tok}`.trim()
-  }
-  const norek = norekParts.join('')
-  let rek
-  if (norek) {
-    if (!bank) {
-      await client.message.send(jid, pusatReply('Sertakan bank: TARIK.NOMINAL.BANK.NOREK.PIN'))
-      return
-    }
-    rek = { norek, bank }
-  } else {
-    rek = lastRekening(db, uid) // tersimpan, sudah berisi bank
-    if (!rek?.norek) {
-      await client.message.send(jid, pusatReply('Belum ada rekening tersimpan. Sertakan bank & nomor: TARIK.NOMINAL.BANK.NOREK.PIN'))
-      return
-    }
-  }
-  const r = requestWithdraw(db, { icsUserId: uid, nominal, bank: rek.bank || '', norek: rek.norek })
-  if (!r.ok) {
-    await client.message.send(jid, pusatReply(r.error || 'Ajuan tarik gagal'))
+  const token = pusatIdentity.user?.token_ref ? decryptToken(pusatIdentity.user.token_ref) : ''
+  if (!token) {
+    await client.message.send(jid, pusatReply('Sesi ICS tidak ditemukan. Hubungkan ulang akun lewat tautan SSO.'))
     return
   }
-  const rekLabel = `${r.norek}${r.bank ? ` (${r.bank.toUpperCase()})` : ''}`
+  const convert = ({ refid, amount }) => ics.bot.profitConvert(config.icsBaseUrl, token, { refid, amount })
+  const r = await requestWithdraw(db, { icsUserId: uid, nominal, convert })
+  if (!r.ok) {
+    await client.message.send(jid, pusatReply(r.error || 'Tukar profit gagal'))
+    return
+  }
   await client.message.send(
     jid,
     pusatReply(
-      `Ajuan tarik ${r.idTarik} diterima.\n` +
-        `Nominal: ${formatRupiah(r.nominal)}\n` +
+      `Tarik ${r.idTarik} berhasil.\n` +
+        `Profit ditukar: ${formatRupiah(r.nominal)}\n` +
         `Biaya: ${formatRupiah(r.fee)}\n` +
-        `Diterima: ${formatRupiah(r.net)}\n` +
-        `Rekening: ${rekLabel}\n` +
-        `Diproses owner, ajuan kedaluwarsa otomatis bila tak diproses.`
+        `Saldo ICS masuk: ${formatRupiah(r.net)}`
     )
   )
-  // Tiket ke owner pusat (nomor OWNERS). Tanpa webhook runtime → tetap tercatat.
-  const kodeReseller = pusatIdentity.user.kode_reseller || `ID${uid}`
-  await notifyOwner(ctx, `TARIK ${r.idTarik}\nUplink: ${kodeReseller} (${pusatIdentity.user.nama || '-'})\nNominal: ${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)}\nRek: ${rekLabel}\nKonfirmasi: KTARIK.${r.idTarik} / BTARIK.${r.idTarik}`)
-}
-
-// Kirim teks ke semua nomor OWNERS (owner pusat) lewat runtime WA pusat.
-async function notifyOwner(ctx, text) {
-  const client = globalThis.__waRuntime?.clients?.get?.(ctx.sessionId) ?? ctx.client
-  if (!client) return
-  for (const o of config.owners) {
-    try {
-      await client.message.send(toJid(o), text)
-    } catch (err) {
-      ctx.log?.warn?.({ err, owner: o }, 'owner notify failed')
-    }
-  }
 }
 
 // ================= LNO (daftar nomor) =================
@@ -1130,7 +1092,7 @@ function pusatFormats(kind) {
     '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
-  if (isUplink) format4.push('• Tarik Profit : TARIK.NOMINAL.BANK.NOREK.PIN')
+  if (isUplink) format4.push('• Tarik Profit ke Saldo ICS : TARIK.NOMINAL.PIN')
   format4.push('• Tambah No Paralel : TNO.NOHP.PIN', '• Hapus No Paralel : HNO.NOHP.PIN', '• Cek Daftar Nomor : LNO')
   if (!isUplink) format4.push('• Tukar Komisi : TUKAR')
   return {

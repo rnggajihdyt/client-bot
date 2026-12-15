@@ -18,8 +18,8 @@ import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
 import { handlePusatCommand, isPusatCommand, tryPusatDirectOrder, listPusatCommandNames } from './icsuser/commands.js'
-import { settleWithdraw, rejectWithdraw, wdSettings } from './icsuser/withdraw.js'
-import { getTarik, ensureBotSchema } from './icsuser/ledger.js'
+import { wdSettings } from './icsuser/withdraw.js'
+import { ensureBotSchema } from './icsuser/ledger.js'
 import { teksLapics } from './icsuser/report.js'
 
 const commandPrefix = config.commandPrefix
@@ -48,24 +48,21 @@ const SUPER_COMMANDS = new Set(['sesi', 'sesibuat', 'sesion', 'sesioff', 'sesiha
 // Owner-only utility commands: work for OWNERS even without an agen row here.
 const SUPER_ONLY_COMMANDS = new Set(['status', 'sessions', 'cmd', 'env', 'restart'])
 
-// Owner pusat: proses ajuan tarik uplink + setting penarikan (US-007/011).
-const OWNER_PUSAT_CMDS = new Set(['ktarik', 'btarik', 'wd', 'wdlist', 'lapics'])
+// Owner pusat: setting penukaran profit + laporan (US-007/011).
+const OWNER_PUSAT_CMDS = new Set(['wd', 'lapics'])
 
 // Menu kubu pengguna: di sesi pusat selalu dilayani menu pusat, tak pernah menu
 // tenant (TIKET/QRIS) walau pengirim owner/super yang bukan uplink.
 const PUSAT_MENU_CMDS = new Set(['all', 'format', 'format1', 'format2', 'format3', 'format4', 'menu'])
 
 // Menu untuk owner pusat (super): owner = super admin, satu entitas. Gabung
-// command owner-pusat (tarik) + super (session). Dipakai menu all/format dan
-// chat tak dikenal di sesi pusat.
+// command owner-pusat + super (session). Dipakai menu all/format dan chat tak
+// dikenal di sesi pusat.
 const OWNER_PUSAT_MENU =
   '*MENU OWNER PUSAT*\n' +
-  '_Ajuan Tarik_\n' +
-  '• WDLIST — ajuan tarik pending\n' +
-  '• KTARIK.IDTARIK — proses tarik\n' +
-  '• BTARIK.IDTARIK — tolak tarik\n' +
-  '• WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM\n' +
-  '• WD.BANK.BCA,BNI — whitelist bank tarik (WD.BANK.RESET=bebas)\n' +
+  '_Tukar Profit_\n' +
+  '• WD — lihat setting tukar\n' +
+  '• WD.MIN.N | WD.FEE.N — ubah minimum/biaya\n' +
   '• LAPICS[HARI|BULAN|YYYY-MM] — laporan bot\n' +
   '\n_Super Admin_\n' +
   '• SESI — daftar session\n' +
@@ -409,57 +406,12 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     }
   }
 
-  // ---- owner pusat: tarik + setting WD (US-007/011) ----
+  // ---- owner pusat: setting tukar profit + laporan (US-007/011) ----
   async function handleOwnerPusat(event, parsed) {
     const jid = event.key.remoteJid
     const reply = (msg) => safeSend(client, jid, msg, undefined, log)
     ensureBotSchema(db)
-    const icsDb = icsUserDb()
-    const uplinkOf = (uid) => icsDb.findByIcsUserId(uid)
     const args = parsed.args
-
-    if (parsed.cmd === 'ktarik' || parsed.cmd === 'btarik') {
-      const id = String(args[0] ?? '').toUpperCase()
-      if (!id) return reply(`Gunakan format: ${parsed.cmd.toUpperCase()}.IDTARIK`)
-      const row = getTarik(db, id)
-      if (!row) return reply('Ajuan tarik tidak ditemukan')
-      const r = parsed.cmd === 'ktarik' ? settleWithdraw(db, id) : rejectWithdraw(db, id)
-      if (!r.ok) return reply(r.error || 'Gagal memproses')
-      const u = uplinkOf(row.ics_user_id)
-      await reply(
-        parsed.cmd === 'ktarik'
-          ? `Tarik ${row.id_tarik} diselesaikan. Profit ${formatRupiah(row.nominal)} dipotong, hold dilepas.`
-          : `Tarik ${row.id_tarik} ditolak. Hold dilepas, profit tetap.`
-      )
-      if (u) {
-        const text =
-          parsed.cmd === 'ktarik'
-            ? `Ajuan tarik ${row.id_tarik} Anda telah diproses. Dana ${formatRupiah(row.net)} ditransfer ke rekening ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}.`
-            : `Ajuan tarik ${row.id_tarik} (Rp${formatRupiah(row.nominal)} ke ${row.norek}${row.bank ? ` (${row.bank.toUpperCase()})` : ''}) ditolak owner. Silakan ajukan ulang.`
-        // Kirim dari klien sesi pusat (seperti webhook yang terbukti jalan).
-        const sendClient = globalThis.__waRuntime?.clients?.get?.(config.sessionId) ?? client
-        // Target: nomor uplink (utama + paralel). Nomor owner yang mengetik
-        // KTARIK/BTARIK sengaja tidak dipakai — owner sudah dapat balasan sendiri.
-        const jids = [...new Set([u.wa_nohp, ...icsDb.nomorOf(row.ics_user_id)])]
-          .filter(Boolean)
-          .map((n) => toJid(n))
-        for (const nj of jids) await safeSend(sendClient, nj, text, undefined, log)
-      }
-      return
-    }
-
-    if (parsed.cmd === 'wdlist') {
-      const rows = db.raw
-        .prepare(`SELECT * FROM tarik_hold WHERE status = 'pending' ORDER BY id`)
-        .all()
-      if (!rows.length) return reply('Tidak ada ajuan tarik pending')
-      const lines = rows.map((r) => {
-        const u = uplinkOf(r.ics_user_id)
-        const who = u?.kode_reseller || `ID${r.ics_user_id}`
-        return `• ${r.id_tarik} ${who} Rp${formatRupiah(r.nominal)} fee ${formatRupiah(r.fee)} net ${formatRupiah(r.net)} ${r.norek}${r.bank ? ` (${r.bank.toUpperCase()})` : ''}`
-      })
-      return reply(`*Ajuan tarik pending:*\n${lines.join('\n')}\n\nKTARIK.ID / BTARIK.ID`)
-    }
 
     if (parsed.cmd === 'lapics') {
       const range = parseRange(args[0])
@@ -467,47 +419,27 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       return
     }
 
-    // wd — tampilkan/ubah setting. Format: WD | WD.MIN.N | WD.FEE.N | WD.EXPIRE.JAM
+    // wd — tampilkan/ubah setting tukar profit. Format: WD | WD.MIN.N | WD.FEE.N
     if (parsed.cmd === 'wd') {
       const [key, ...valParts] = args
       if (!key) {
         const s = wdSettings(db)
         return reply(
-          `*Setting tarik*\n` +
+          `*Setting tukar profit*\n` +
             `wd_min: Rp${formatRupiah(s.min)}\n` +
-            `wd_fee: Rp${formatRupiah(s.fee)}\n` +
-            `wd_expire: ${s.expireMs / 3_600_000} jam\n` +
-            `wd_banks: ${s.banks.length ? s.banks.join(', ') : 'semua bank'}\n\n` +
-            `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL | WD.EXPIRE.JAM | WD.BANK.BCA,BNI`
+            `wd_fee: Rp${formatRupiah(s.fee)}\n\n` +
+            `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL`
         )
-      }
-      // WD.BANK[.BCA,BNI] — whitelist bank tujuan tarik. Tanpa nilai = tampilkan;
-      // RESET / * = kosongkan (semua bank bebas).
-      if (String(key).toLowerCase() === 'bank') {
-        const want = valParts.join(' ').trim()
-        if (!want) {
-          const s = wdSettings(db)
-          return reply(`Bank tarik diizinkan: ${s.banks.length ? s.banks.join(', ') : 'semua bank'}`)
-        }
-        if (/^(reset|\*)$/i.test(want)) {
-          db.setSetting('wd_banks', '')
-          return reply('Whitelist bank tarik dikosongkan. Semua bank diterima.')
-        }
-        const banks = [...new Set(want.split(/[\s,]+/).map((b) => b.trim().toUpperCase()).filter(Boolean))]
-        if (!banks.length) return reply('Daftar bank tidak valid. Contoh: WD.BANK.BCA,BNI,GOPAY')
-        db.setSetting('wd_banks', banks.join(','))
-        return reply(`Bank tarik diizinkan: ${banks.join(', ')}`)
       }
       // Nominal boleh pakai titik ribuan (mis. 50.000) — parser memecah titik,
       // jadi gabungkan lagi sisa argumen sebelum parse.
       const val = parseNumber(valParts.join(''))
       if (!Number.isFinite(val) || val < 0) return reply('Nilai tidak valid')
-      const map = { min: 'wd_min', fee: 'wd_fee', expire: 'wd_expire' }
+      const map = { min: 'wd_min', fee: 'wd_fee' }
       const setting = map[String(key).toLowerCase()]
-      if (!setting) return reply('Kunci tidak dikenal. Pakai MIN/FEE/EXPIRE/BANK')
+      if (!setting) return reply('Kunci tidak dikenal. Pakai MIN/FEE')
       db.setSetting(setting, val)
-      const shown = setting === 'wd_expire' ? `${val} jam` : `Rp${formatRupiah(val)}`
-      return reply(`Setting ${setting} diubah menjadi ${shown}.`)
+      return reply(`Setting ${setting} diubah menjadi Rp${formatRupiah(val)}.`)
     }
   }
 

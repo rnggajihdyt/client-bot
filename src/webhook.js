@@ -14,7 +14,6 @@ import { handleOAuthRequest } from './icsuser/oauth.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
-import { expireWithdraws } from './icsuser/withdraw.js'
 import { confirmDeposit, reconcileDeposits } from './icsuser/deposit.js'
 import { teksLapics, lastMonthRange } from './icsuser/report.js'
 
@@ -444,20 +443,6 @@ export async function pollBotPusat(logger) {
       if (nohp) {
         client.message
           .send(toJid(nohp), `${q.produk_kode}.${displayNohp(q.tujuan)} dibatalkan, silakan coba lagi nanti.`)
-          .catch(() => {})
-      }
-    }
-    // 4) ajuan tarik pending yang kedaluwarsa: hold dilepas + notif uplink
-    const wdExpired = expireWithdraws(db)
-    for (const w of wdExpired) {
-      const u = icsDb.findByIcsUserId(w.ics_user_id)
-      const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
-      if (client && u?.wa_nohp) {
-        client.message
-          .send(
-            toJid(u.wa_nohp),
-            `Ajuan tarik ${w.id_tarik} Anda dibatalkan karena kedaluwarsa. Profit tersedia kembali. Silakan ajukan ulang.`
-          )
           .catch(() => {})
       }
     }

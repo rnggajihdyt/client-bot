@@ -70,5 +70,11 @@ export const ics = {
     cancelBankDeposit: (baseUrl, token, refId) =>
       call(baseUrl, token, `/api/bot/deposit/bank/${encodeURIComponent(refId)}/cancel`, { method: 'POST' }),
     deposits: (baseUrl, token) => call(baseUrl, token, '/api/bot/deposits'),
+    // Tukar profit uplink jadi saldo ICS. `refid` WAJIB unik untuk idempoten.
+    profitConvert: (baseUrl, token, { refid, amount }) =>
+      call(baseUrl, token, '/api/bot/profit/convert', {
+        method: 'POST',
+        body: { refid, amount },
+      }),
   },
 }
