@@ -37,6 +37,17 @@ CREATE TABLE IF NOT EXISTS agen_nomor (
 );
 CREATE INDEX IF NOT EXISTS idx_agen_nomor_nohp ON agen_nomor(nohp);
 
+-- Markup produk per-jaringan: setelan pemilik (agen) berlaku untuk SEMUA anak
+-- langsungnya, menggantikan markup DAFTAR (per-downline) mereka. Nilai dipakai
+-- di edge parent->child saat menghitung harga. Kolom kode disimpan UPPER.
+CREATE TABLE IF NOT EXISTS agen_jaringan_markup (
+  agen_id INTEGER NOT NULL REFERENCES agen(id),
+  kode TEXT NOT NULL,
+  markup INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (agen_id, kode)
+);
+
 CREATE TABLE IF NOT EXISTS produk (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kode TEXT UNIQUE NOT NULL,
@@ -341,15 +352,21 @@ export function openDb(path) {
     return nodes.slice(0, -1).reduce((s, a) => s + a.markup, 0)
   }
 
-  function priceWithNodes(p, nodes) {
+  function edgeMarkup(child, parent, netMap) {
+    if (parent && netMap && netMap.has(parent.id)) return netMap.get(parent.id)
+    return Math.max(0, Number(child?.markup) || 0)
+  }
+
+  function priceWithNodes(p, nodes, netMap = new Map()) {
     const root = nodes[nodes.length - 1]
     const baseAdminMarkup = p.markup != null ? p.markup : root ? root.markup : 0
     // Markup on Admin's direct child (A in [C, B, A, Admin]) was set by Admin
     // via DAFTAR/MP, so it belongs to Admin's profit — never commission.
     const directChild = root && root.senior_id == null && nodes.length >= 2 ? nodes[nodes.length - 2] : null
-    const resellerMarkup = directChild ? directChild.markup : 0
+    const resellerMarkup = directChild ? edgeMarkup(directChild, root, netMap) : 0
     const adminMarkup = baseAdminMarkup + resellerMarkup
-    const chainMarkup = nodes.slice(0, -1).reduce((s, a) => s + a.markup, 0)
+    let chainMarkup = 0
+    for (let i = 0; i + 1 < nodes.length; i++) chainMarkup += edgeMarkup(nodes[i], nodes[i + 1], netMap)
     const markupTotal = baseAdminMarkup + chainMarkup
     const networkMarkup = markupTotal - adminMarkup
     return {
@@ -364,7 +381,7 @@ export function openDb(path) {
   }
 
   // Dipakai juga oleh LPRDK (baris katalog mentah + markup sesi).
-  db.priceWithNodes = (p, nodes) => priceWithNodes(p, nodes)
+  db.priceWithNodes = (p, nodes, netMap) => priceWithNodes(p, nodes, netMap)
 
   // Katalog global hidup di file terpisah yang bisa tertutup (openDb lain).
   // Dibuka ulang di sini supaya baca harga tidak pernah kena "no such table".
@@ -390,9 +407,12 @@ export function openDb(path) {
       const p = raw.prepare(`SELECT * FROM katalog WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
       if (!p) return undefined
       const mk = raw.prepare(`SELECT markup FROM produk WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
+      const nodes = db.chain(agenId)
+      const netMap = db.jaringanMarkupMap(nodes.map((n) => n.id), kodeProduk)
       return priceWithNodes(
         { ...p, id: null, markup: mk?.markup ?? null, aktif: p.status_supplier === 'available' ? 1 : 0 },
-        db.chain(agenId)
+        nodes,
+        netMap
       )
     })
 
@@ -424,12 +444,14 @@ export function openDb(path) {
         .all()
         .map((r) => [String(r.kode).toUpperCase(), r.markup])
     )
-    return rows.map((p) =>
-      priceWithNodes(
+    return rows.map((p) => {
+      const netMap = db.jaringanMarkupMap(nodes.map((n) => n.id), p.kode)
+      return priceWithNodes(
         { ...p, id: null, markup: markups.get(String(p.kode).toUpperCase()) ?? null, aktif: p.status_supplier === 'available' ? 1 : 0 },
-        nodes
+        nodes,
+        netMap
       )
-    )
+    })
   })
 
   db.listKategori = () =>
@@ -637,6 +659,45 @@ export function openDb(path) {
     if (!entries.length) return
     const set = entries.map(([k]) => `${k} = ?`).join(', ')
     raw.prepare(`UPDATE agen SET ${set} WHERE id = ?`).run(...entries.map(([, v]) => v), id)
+  }
+
+  // ---- markup produk per-jaringan ----
+  // `markup` 0 = hapus (kembali ke markup DAFTAR anak). Nilai >0 menimpa edge
+  // parent->child untuk produk itu di seluruh jaringan setter.
+  db.setJaringanMarkup = (agenId, kode, markup) => {
+    const k = String(kode).toUpperCase()
+    if (!(Number(markup) > 0)) return db.clearJaringanMarkup(agenId, k)
+    return raw
+      .prepare(
+        `INSERT INTO agen_jaringan_markup (agen_id, kode, markup, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(agen_id, kode) DO UPDATE SET markup = excluded.markup, updated_at = excluded.updated_at`
+      )
+      .run(agenId, k, Number(markup), new Date().toISOString())
+  }
+
+  db.clearJaringanMarkup = (agenId, kode) =>
+    raw
+      .prepare(`DELETE FROM agen_jaringan_markup WHERE agen_id = ? AND UPPER(kode) = UPPER(?)`)
+      .run(agenId, String(kode)).changes
+
+  db.listJaringanMarkup = (agenId) =>
+    raw.prepare(`SELECT kode, markup FROM agen_jaringan_markup WHERE agen_id = ? ORDER BY kode`).all(agenId)
+
+  // Map agen_id -> markup jaringan untuk satu produk, dibatasi ke id rantai.
+  db.jaringanMarkupMap = (agenIds, kode) => {
+    const ids = (agenIds ?? []).filter((x) => Number.isInteger(x))
+    if (!ids.length || !kode) return new Map()
+    const ph = ids.map(() => '?').join(',')
+    return new Map(
+      raw
+        .prepare(
+          `SELECT agen_id, markup FROM agen_jaringan_markup
+           WHERE UPPER(kode) = UPPER(?) AND agen_id IN (${ph})`
+        )
+        .all(String(kode), ...ids)
+        .map((r) => [r.agen_id, Number(r.markup) || 0])
+    )
   }
 
   db.setSaldoKomisi = (id, saldo, komisi) =>

@@ -28,6 +28,8 @@ const FORMATS = {
   format3: `*FORMAT 3 (KELOLA DOWNLINE & MARKUP)*
 • List Downline : LDL
 • Ubah Markup : MP.ID.MARKUP.PIN
+• Markup Produk Jaringan : MPN.KODE.MARKUP.PIN
+• List Markup Jaringan : LMPN
 • Nonaktifkan : NA.ID.PIN
 • Aktifkan : AKTIF.ID.PIN
 • Hapus Agen : HAPUS.ID.PIN

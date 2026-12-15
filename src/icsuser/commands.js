@@ -176,6 +176,74 @@ async function cmdMp(ctx) {
   await client.message.send(jid, pusatReply(`Markup ${target.kode} diubah menjadi ${formatRupiah(markup)}.`))
 }
 
+// ================= MPN / LMPN (markup produk per-jaringan) =================
+// Markup produk yang di-set pemilik jaringan berlaku ke SEMUA downline di
+// bawahnya, menggantikan markup DAFTAR (per-downline) untuk produk itu.
+async function cmdMpn(ctx) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
+  const jid = event.key.remoteJid
+  if (args.length < 3) {
+    await client.message.send(jid, pusatReply('Gunakan format: MPN.KODE.MARKUP.PIN (MARKUP 0 = hapus)'))
+    return
+  }
+  const [kodeRaw, markupRaw, pin] = args
+  let agenId
+  if (pusatIdentity.kind === 'uplink') {
+    const r = ensureUplinkRoot(db, { icsUserId: pusatIdentity.user.ics_user_id, nama: pusatIdentity.user.nama })
+    agenId = r.agenId
+    if (!verifyPin(pin, pusatIdentity.user?.pin_hash)) {
+      await client.message.send(jid, pusatReply(PIN_SALAH))
+      return
+    }
+  } else {
+    agenId = pusatIdentity.agen.id
+    if (!verifyPin(pin, pusatIdentity.agen.pin_hash)) {
+      await client.message.send(jid, pusatReply(PIN_SALAH))
+      return
+    }
+  }
+  const kode = String(kodeRaw).toUpperCase()
+  if (!icsDb?.getBotKatalog?.(kode)) {
+    await client.message.send(jid, pusatReply('Produk tidak ditemukan'))
+    return
+  }
+  const markup = parseNumber(markupRaw)
+  if (!Number.isInteger(markup) || markup < 0) {
+    await client.message.send(jid, pusatReply('Markup harus bilangan bulat >= 0'))
+    return
+  }
+  db.setJaringanMarkup(agenId, kode, markup)
+  await client.message.send(
+    jid,
+    pusatReply(
+      markup > 0
+        ? `Markup jaringan ${kode} diubah menjadi ${formatRupiah(markup)}.`
+        : `Markup jaringan ${kode} dihapus (kembali ke markup downline).`
+    )
+  )
+}
+
+async function cmdLmpn(ctx) {
+  const { client, event, db, icsDb, pusatIdentity, pusatReply } = ctx
+  const jid = event.key.remoteJid
+  let agenId = null
+  if (pusatIdentity.kind === 'uplink') {
+    agenId = getUplinkRoot(db, pusatIdentity.user.ics_user_id)?.id ?? null
+  } else {
+    agenId = pusatIdentity.agen?.id ?? null
+  }
+  const rows = agenId ? db.listJaringanMarkup(agenId) : []
+  if (!rows.length) {
+    await client.message.send(jid, pusatReply('Belum ada markup jaringan.'))
+    return
+  }
+  const lines = rows.map((r) => {
+    const p = icsDb?.getBotKatalog?.(r.kode)
+    return `• ${r.kode} — ${formatRupiah(r.markup)}${p?.nama ? ` ${p.nama}` : ''}`
+  })
+  await client.message.send(jid, pusatReply(`*Markup Jaringan Anda:*\n${lines.join('\n')}`))
+}
+
 // ================= NA / AKTIF / HAPUS =================
 function statusHandler(action) {
   return async function handler(ctx) {
@@ -327,13 +395,16 @@ function produkLine(p, hargaJual) {
   return `${p.kode}.${p.nama} ${formatRupiah(hargaJual)}${flag}`
 }
 
-// Hitung harga jual = modal_bot + Σ markup rantai (parent-attribution).
-function hargaJualUntuk(db, agenId) {
+// Hitung harga jual = modal_bot + Σ markup rantai (parent-attribution, per produk).
+function hargaJualUntuk(db, agenId, kode) {
   const chain = db.chain(agenId)
-  // Σ markup = jumlah markup node selain buyer (yang jadi earning parent-nya).
+  const netMap = db.jaringanMarkupMap?.(chain.map((c) => c.id), kode) ?? new Map()
+  // Σ markup = jumlah markup edge parent->child (yang jadi earning parent).
   let total = 0
   for (let i = 0; i + 1 < chain.length; i++) {
-    total += Math.max(0, Number(chain[i].markup) || 0)
+    const parent = chain[i + 1]
+    const m = netMap.has(parent.id) ? netMap.get(parent.id) : chain[i].markup
+    total += Math.max(0, Number(m) || 0)
   }
   return total
 }
@@ -360,8 +431,7 @@ async function cmdCh(ctx) {
     await client.message.send(jid, pusatReply('Produk tidak ditemukan'))
     return
   }
-  const chainTotal = hargaJualUntuk(db, agenId)
-  const lines = rows.map((p) => produkLine(p, p.harga_modal + chainTotal))
+  const lines = rows.map((p) => produkLine(p, p.harga_modal + hargaJualUntuk(db, agenId, p.kode)))
   await client.message.send(jid, pusatReply(`Harga:\n${lines.slice(0, 100).join('\n')}${lines.length > 100 ? '\n…' : ''}`))
 }
 
@@ -1076,6 +1146,8 @@ function pusatFormats(kind) {
       '*FORMAT 3 (KELOLA DOWNLINE & MARKUP)*\n' +
       '• List Downline : LDL\n' +
       '• Ubah Markup : MP.KODE.MARKUP.PIN\n' +
+      '• Markup Produk Jaringan : MPN.KODE.MARKUP.PIN\n' +
+      '• List Markup Jaringan : LMPN\n' +
       '• Nonaktifkan : NA.KODE.PIN\n' +
       '• Aktifkan : AKTIF.KODE.PIN\n' +
       '• Hapus Agen : HAPUS.KODE.PIN\n' +
@@ -1097,6 +1169,8 @@ async function cmdMenu(ctx, key) {
 const HANDLERS = {
   daftar: cmdDaftar,
   mp: cmdMp,
+  mpn: cmdMpn,
+  lmpn: cmdLmpn,
   na: statusHandler('NA'),
   aktif: statusHandler('AKTIF'),
   hapus: statusHandler('HAPUS'),

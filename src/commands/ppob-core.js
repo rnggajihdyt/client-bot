@@ -215,6 +215,59 @@ register({
   },
 })
 
+// ---- MPN / LMPN (markup produk per-jaringan) ----
+// Berlaku untuk SEMUA downline di bawah pengirim; menimpa markup DAFTAR
+// (per-downline) khusus produk itu. MARKUP 0 = hapus (kembali ke DAFTAR).
+register({
+  name: 'mpn',
+  description: 'Markup produk jaringan: MPN.KODE_PRODUK.MARKUP.PIN',
+  async handler({ client, event, mitra, args, db }) {
+    if (args.length < 3) {
+      await client.message.send(event.key.remoteJid, 'Gunakan format: MPN.KODE.MARKUP.PIN (MARKUP 0 = hapus)')
+      return
+    }
+    const [kodeRaw, markupRaw, pin] = args
+    if (!verifyPin(pin, mitra.pin_hash)) {
+      await client.message.send(event.key.remoteJid, PIN_SALAH)
+      return
+    }
+    const kode = String(kodeRaw).toUpperCase()
+    if (!db.getKatalog(kode)) {
+      await client.message.send(event.key.remoteJid, 'Produk tidak ditemukan')
+      return
+    }
+    const markup = parseNumber(markupRaw)
+    if (!Number.isInteger(markup) || markup < 0) {
+      await client.message.send(event.key.remoteJid, 'Markup harus bilangan bulat >= 0')
+      return
+    }
+    db.setJaringanMarkup(mitra.id, kode, markup)
+    await client.message.send(
+      event.key.remoteJid,
+      markup > 0
+        ? `Markup jaringan ${kode} diubah menjadi ${formatRupiah(markup)}.`
+        : `Markup jaringan ${kode} dihapus (kembali ke markup downline).`
+    )
+  },
+})
+
+register({
+  name: 'lmpn',
+  description: 'List markup produk jaringan',
+  async handler({ client, event, mitra, db }) {
+    const rows = db.listJaringanMarkup(mitra.id)
+    if (!rows.length) {
+      await client.message.send(event.key.remoteJid, 'Belum ada markup jaringan.')
+      return
+    }
+    const lines = rows.map((r) => {
+      const p = db.getKatalog(r.kode)
+      return `• ${r.kode} — ${formatRupiah(r.markup)}${p?.nama ? ` ${p.nama}` : ''}`
+    })
+    await client.message.send(event.key.remoteJid, `*Markup Jaringan Anda:*\n${lines.join('\n')}`)
+  },
+})
+
 // ---- NA / AKTIF / HAPUS ----
 function downlineNotice(target, active) {
   const state = active ? 'DIAKTIFKAN kembali' : 'DINONAKTIFKAN'

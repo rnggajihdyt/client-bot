@@ -127,14 +127,16 @@ function saldoBreakdown(harga, saldoAkhir, label) {
 // - If parent is Admin (senior_id == null): child.markup is Admin profit
 //   (included in transaksi.markup_admin), NEVER commission.
 // - If parent is a mitra/uplink (senior_id != null): parent earns child.markup.
-export function snapshotCommission(db, mitraId) {
+export function snapshotCommission(db, mitraId, kode) {
   const nodes = db.chain(mitraId)
+  const netMap = db.jaringanMarkupMap?.(nodes.map((n) => n.id), kode) ?? new Map()
   const shares = []
   for (let i = 0; i < nodes.length - 1; i++) {
     const child = nodes[i]
     const parent = nodes[i + 1]
-    if (parent.senior_id != null && child.markup > 0) {
-      shares.push({ agen_id: parent.id, kode: parent.kode, nominal: child.markup })
+    const markup = netMap.has(parent.id) ? netMap.get(parent.id) : Math.max(0, Number(child.markup) || 0)
+    if (parent.senior_id != null && markup > 0) {
+      shares.push({ agen_id: parent.id, kode: parent.kode, nominal: markup })
     }
   }
   return shares

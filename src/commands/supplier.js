@@ -223,7 +223,7 @@ async function executeOneOrder({ client, db, mitraId, isAdmin, cfg, item, log })
       markupAdmin: p.adminMarkup,
       markupTotal: p.markupTotal,
       hargaEfektif: p.hargaEfektif,
-      komisiDibagikan: snapshotCommission(db, freshMitra.id),
+      komisiDibagikan: snapshotCommission(db, freshMitra.id, p.kode),
       status: 'proses',
     })
   })

@@ -32,16 +32,19 @@ export function newRefId() {
 // profit U = markup anak langsung root; komisi senior = markup anak langsungnya.
 // Fungsi ini mengembalikan daftar **earner** (node yang menerima), masing²
 // membawa markup yang ia dapat dari anaknya. Root (senior_id null) = uplink.
-export function buildAncestors(db, buyerAgenId) {
+export function buildAncestors(db, buyerAgenId, kode) {
   if (!db || !buyerAgenId) return []
   const chain = db.chain(buyerAgenId) // [buyer, ..., root]
   if (!chain.length) return []
+  const netMap = db.jaringanMarkupMap?.(chain.map((c) => c.id), kode) ?? new Map()
   const out = []
   for (let i = 1; i < chain.length; i++) {
     const earner = chain[i]
+    const child = chain[i - 1]
+    const markup = netMap.has(earner.id) ? netMap.get(earner.id) : Math.max(0, Number(child.markup) || 0)
     out.push({
       kode: earner.kode,
-      markup: Math.max(0, Number(chain[i - 1].markup) || 0),
+      markup,
       isUplink: earner.senior_id == null,
       agenId: earner.id,
     })
@@ -86,7 +89,7 @@ export async function placeBotOrder({
   if (buyer.kind === 'downline') {
     agenId = buyer.agen.id
     buyerNohp = buyer.agen.nohp
-    ancestors = buildAncestors(db, agenId)
+    ancestors = buildAncestors(db, agenId, kode)
     const bd = priceBreakdown(p.harga_modal, ancestors)
     hargaAkhir = bd.hargaFinal
     markupAmount = bd.profitU // hanya profit U dikirim ke ICS; komisi tidak
