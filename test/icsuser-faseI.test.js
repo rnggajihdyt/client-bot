@@ -112,6 +112,18 @@ test('TUKAR downline memindahkan komisi ke saldo', async () => {
   assert.match(t, /2\.000 telah ditambahkan ke saldo/)
 })
 
+test('CH: urut termurah + kode produk dalam kurung dibuang dari nama', async () => {
+  icsDb.setBotKatalogSyncedAt(Date.now()) // pakai cache, jangan tarik ICS
+  icsDb.upsertBotKatalog({ kode: 'B2', nama: 'Paket 2 (B2) XL', hargaModal: 2000, kategori: 'XLT', status: 'available', stok: 5 })
+  icsDb.upsertBotKatalog({ kode: 'A1', nama: 'Paket 1 (A1) XL', hargaModal: 1000, kategori: 'XLT', status: 'available', stok: 5 })
+
+  const t = await run(uplinkCtx(), 'ch', ['XLT'])
+  const lines = t.split('\n')
+  assert.match(lines[0], /^Harga:/)
+  assert.match(lines[1], /^A1\.Paket 1 XL 1\.000$/)
+  assert.match(lines[2], /^B2\.Paket 2 XL 2\.000$/)
+})
+
 test('LAP.TGL.BULAN.TAHUN membaca tanggal penuh', async () => {
   db.raw
     .prepare(

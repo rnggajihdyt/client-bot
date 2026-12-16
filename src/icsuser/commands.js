@@ -421,9 +421,16 @@ async function cmdTukar(ctx) {
 }
 
 // ================= CH (cek harga) — bot_katalog + rantai =================
+// Buang kode produk di dalam kurung dari nama (mis. "1 (XDA13)" → "1").
+function bersihkanNama(nama, kode) {
+  const s = String(nama ?? '')
+  if (!kode) return s.trim()
+  const esc = String(kode).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return s.replace(new RegExp(`\\s*\\(\\s*${esc}\\s*\\)`, 'gi'), '').trim()
+}
 function produkLine(p, hargaJual) {
   const flag = p.status_supplier === 'empty' ? ' [K]' : ''
-  return `${p.kode}.${p.nama} ${formatRupiah(hargaJual)}${flag}`
+  return `${p.kode}.${bersihkanNama(p.nama, p.kode)} ${formatRupiah(hargaJual)}${flag}`
 }
 
 // Hitung harga jual = modal_bot + Σ markup rantai (parent-attribution, per produk).
@@ -462,7 +469,11 @@ async function cmdCh(ctx) {
     await client.message.send(jid, pusatReply('Produk tidak ditemukan'))
     return
   }
-  const lines = rows.map((p) => produkLine(p, p.harga_modal + hargaJualUntuk(db, agenId, p.kode)))
+  // Urut dari termurah, lalu nominal kode sebagai pemutus seri.
+  const priced = rows
+    .map((p) => ({ p, harga: p.harga_modal + hargaJualUntuk(db, agenId, p.kode) }))
+    .sort((a, b) => a.harga - b.harga || a.p.kode.localeCompare(b.p.kode))
+  const lines = priced.map(({ p, harga }) => produkLine(p, harga))
   await client.message.send(jid, pusatReply(`Harga:\n${lines.slice(0, 100).join('\n')}${lines.length > 100 ? '\n…' : ''}`))
 }
 
