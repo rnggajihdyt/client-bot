@@ -195,7 +195,7 @@ function cooldownSec(sess, now = Date.now()) {
   return Math.max(0, Math.ceil((sentAt + RESEND_COOLDOWN_MS - now) / 1000))
 }
 
-// Dipakai command TARIK/TNO/HNO.
+// Dipakai command TUKAR/TNO/HNO.
 export function checkPin(user, pin) {
   return Boolean(user?.pin_hash) && verifyPin(pin, user.pin_hash)
 }
@@ -299,7 +299,7 @@ function pinPage(sid, { nohp, error = '' } = {}) {
     '<div class="card">' +
     BRAND +
     (error ? `<div class="err">${escapeHtml(error)}</div>` : '') +
-    `<p>Nomor <b>${escapeHtml(maskNohp(nohp))}</b> terverifikasi. Buat PIN 4–6 digit untuk tarik saldo &amp; kelola nomor.</p>` +
+    `<p>Nomor <b>${escapeHtml(maskNohp(nohp))}</b> terverifikasi. Buat PIN 4-6 digit untuk keamanan akun anda.</p>` +
     '<form method="post" action="/oauth/pin">' +
     `<input type="hidden" name="sid" value="${escapeHtml(sid)}">` +
     '<label for="pin">PIN 4–6 digit</label>' +
@@ -497,7 +497,7 @@ export async function handleOAuthRequest(db, req, res, logger) {
     }
     db.deleteSession(sid)
     logger?.info?.({ icsUserId: sess.ics_user_id }, 'OAuth selesai (OTP + PIN)')
-    return sendHtml(res, 200, resultPage('WhatsApp terhubung', 'Berhasil. Silakan kembali ke WhatsApp dan ketik <b>MENU</b>.')), true
+    return sendHtml(res, 200, resultPage('WhatsApp terhubung', 'Berhasil. Silakan kembali ke WhatsApp dan ketik <b>FORMAT</b>.')), true
   }
 
   return false

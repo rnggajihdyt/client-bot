@@ -1,8 +1,8 @@
-// TARIK = tukar profit uplink menjadi saldo di ICS (US-007/US-011). Uplink saja,
-// dari profit (bukan saldo bot). Nominal di-hold lebih dulu, saldo ICS dikredit
-// lewat `POST /bot/profit/convert` (refid = id tarik, idempoten di ICS), lalu
-// profit didebit dan hold ditutup `settled`. Bila kredit gagal, hold dilepas dan
-// baris dihapus; mengulang TARIK memakai id (dan refid) yang sama sehingga ICS
+// TUKAR = tukar komisi uplink menjadi saldo di ICS (US-007/US-011). Uplink saja,
+// dari komisi (bukan saldo bot). Nominal di-hold lebih dulu, saldo ICS dikredit
+// lewat `POST /bot/profit/convert` (refid = id tukar, idempoten di ICS), lalu
+// komisi didebit dan hold ditutup `settled`. Bila kredit gagal, hold dilepas dan
+// baris dihapus; mengulang TUKAR memakai id (dan refid) yang sama sehingga ICS
 // menganggapnya permintaan ulang, bukan kredit kedua. Fee dibekukan saat tukar.
 import { formatRupiah } from '../money.js'
 import { ensureBotSchema, profitAvailable } from './ledger.js'
@@ -28,17 +28,17 @@ function nextTarikId(db) {
   return `W${String(n).padStart(4, '0')}`
 }
 
-// Tukar profit jadi saldo ICS. `convert({ refid, amount })` = panggilan ICS;
-// hasil `{ ok, idTarik, nominal, fee, net }`. Gagal = hold dilepas, profit tetap.
+// Tukar komisi jadi saldo ICS. `convert({ refid, amount })` = panggilan ICS;
+// hasil `{ ok, idTarik, nominal, fee, net }`. Gagal = hold dilepas, komisi tetap.
 export async function requestWithdraw(db, { icsUserId, nominal, convert, now = () => Date.now() }) {
   ensureBotSchema(db)
   const { min, fee } = wdSettings(db)
   const n = Number(nominal)
   if (!Number.isInteger(n) || n <= 0) return { ok: false, error: 'Nominal tidak valid' }
-  if (n < min) return { ok: false, error: `Minimum tarik ${formatRupiah(min)}` }
-  if (n <= fee) return { ok: false, error: 'Nominal harus lebih besar dari biaya tarik' }
+  if (n < min) return { ok: false, error: `Minimum tukar ${formatRupiah(min)}` }
+  if (n <= fee) return { ok: false, error: 'Nominal harus lebih besar dari biaya tukar' }
   const avail = profitAvailable(db, icsUserId)
-  if (n > avail) return { ok: false, error: `Profit tersedia hanya ${formatRupiah(avail)}` }
+  if (n > avail) return { ok: false, error: `Komisi tersedia hanya ${formatRupiah(avail)}` }
   if (typeof convert !== 'function') return { ok: false, error: 'Penukaran saldo tidak tersedia' }
 
   const net = n - fee

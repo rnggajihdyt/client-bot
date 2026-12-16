@@ -20,7 +20,7 @@ const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
 
 db.setSetting('wd_min', 0)
 
-test('TARIK menukar profit jadi saldo ICS (instant settle)', async () => {
+test('TUKAR uplink menukar komisi jadi saldo ICS (instant settle)', async () => {
   const uid = 'TW1'
   recordProfit(db, { icsUserId: uid, amount: 5000 })
   const calls = []
@@ -38,7 +38,7 @@ test('TARIK menukar profit jadi saldo ICS (instant settle)', async () => {
   assert.equal(row.bank, 'SALDO-ICS')
 })
 
-test('TARIK melebihi profit tersedia ditolak', async () => {
+test('TUKAR melebihi komisi tersedia ditolak', async () => {
   const uid = 'TW2'
   recordProfit(db, { icsUserId: uid, amount: 1000 })
   const r = await requestWithdraw(db, { icsUserId: uid, nominal: 9000, convert: async () => {} })
@@ -88,7 +88,7 @@ test('gagal kredit ICS: hold dilepas, profit utuh', async () => {
   assert.equal(rows.length, 0) // baris hold dibuang, id/refid dipakai ulang
 })
 
-test('ulang TARIK setelah gagal memakai refid sama (idempoten)', async () => {
+test('ulang TUKAR setelah gagal memakai refid sama (idempoten)', async () => {
   const uid = 'TW6'
   recordProfit(db, { icsUserId: uid, amount: 5000 })
   const seen = []

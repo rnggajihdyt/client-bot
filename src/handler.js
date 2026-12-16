@@ -60,7 +60,7 @@ const PUSAT_MENU_CMDS = new Set(['all', 'format', 'format1', 'format2', 'format3
 // dikenal di sesi pusat.
 const OWNER_PUSAT_MENU =
   '*MENU OWNER PUSAT*\n' +
-  '_Tukar Profit_\n' +
+  '_Tukar Komisi Uplink_\n' +
   '• WD — lihat setting tukar\n' +
   '• WD.MIN.N | WD.FEE.N — ubah minimum/biaya\n' +
   '• LAPICS[HARI|BULAN|YYYY-MM] — laporan bot\n' +
@@ -406,7 +406,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     }
   }
 
-  // ---- owner pusat: setting tukar profit + laporan (US-007/011) ----
+  // ---- owner pusat: setting tukar komisi uplink + laporan (US-007/011) ----
   async function handleOwnerPusat(event, parsed) {
     const jid = event.key.remoteJid
     const reply = (msg) => safeSend(client, jid, msg, undefined, log)
@@ -419,13 +419,13 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       return
     }
 
-    // wd — tampilkan/ubah setting tukar profit. Format: WD | WD.MIN.N | WD.FEE.N
+    // wd — tampilkan/ubah setting tukar komisi uplink. Format: WD | WD.MIN.N | WD.FEE.N
     if (parsed.cmd === 'wd') {
       const [key, ...valParts] = args
       if (!key) {
         const s = wdSettings(db)
         return reply(
-          `*Setting tukar profit*\n` +
+          `*Setting tukar komisi uplink*\n` +
             `wd_min: Rp${formatRupiah(s.min)}\n` +
             `wd_fee: Rp${formatRupiah(s.fee)}\n\n` +
             `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL`

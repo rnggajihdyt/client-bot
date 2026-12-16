@@ -368,10 +368,42 @@ async function cmdLdl(ctx) {
 
 // ================= TUKAR (komisi → saldo, tanpa PIN) =================
 async function cmdTukar(ctx) {
-  const { client, event, db, pusatIdentity, pusatReply } = ctx
+  const { client, event, db, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
   if (pusatIdentity.kind === 'uplink') {
-    await client.message.send(jid, pusatReply('Akun uplink tidak memakai sistem komisi. Cek profit lewat SAL.'))
+    // Komisi uplink → saldo ICS lewat endpoint bot /profit/convert; tanpa tiket/
+    // rekening bank. Fee & minimum tetap. Gagal kredit = hold dilepas, komisi utuh.
+    if (args.length < 2) {
+      await client.message.send(jid, pusatReply('Gunakan format: TUKAR.NOMINAL.PIN'))
+      return
+    }
+    const uid = pusatIdentity.user.ics_user_id
+    const nominal = parseNumber(args[0])
+    const pin = args[args.length - 1]
+    if (!verifyPin(pin, pusatIdentity.user?.pin_hash)) {
+      await client.message.send(jid, pusatReply(PIN_SALAH))
+      return
+    }
+    const token = pusatIdentity.user?.token_ref ? decryptToken(pusatIdentity.user.token_ref) : ''
+    if (!token) {
+      await client.message.send(jid, pusatReply('Sesi ICS tidak ditemukan. Hubungkan ulang akun lewat tautan SSO.'))
+      return
+    }
+    const convert = ({ refid, amount }) => ics.bot.profitConvert(config.icsBaseUrl, token, { refid, amount })
+    const r = await requestWithdraw(db, { icsUserId: uid, nominal, convert })
+    if (!r.ok) {
+      await client.message.send(jid, pusatReply(r.error || 'Tukar komisi gagal'))
+      return
+    }
+    await client.message.send(
+      jid,
+      pusatReply(
+        `Tukar ${r.idTarik} berhasil.\n` +
+          `Komisi ditukar: ${formatRupiah(r.nominal)}\n` +
+          `Biaya: ${formatRupiah(r.fee)}\n` +
+          `Saldo ICS masuk: ${formatRupiah(r.net)}`
+      )
+    )
     return
   }
   const mitra = pusatIdentity.agen
@@ -440,7 +472,7 @@ async function cmdSal(ctx) {
   const jid = event.key.remoteJid
   ensureBotSchema(db)
   if (pusatIdentity.kind === 'uplink') {
-    // SAL uplink = saldo ICS + profit. Format wajib (2 baris): kode reseller
+    // SAL uplink = saldo ICS + komisi. Format wajib (2 baris): kode reseller
     // harus kode ICS asli (bukan ics_user_id), nominal pakai "Rp".
     const uid = pusatIdentity.user.ics_user_id
     const kode = pusatIdentity.user.kode_reseller || '-'
@@ -451,7 +483,8 @@ async function cmdSal(ctx) {
       jid,
       pusatReply(
         `Yth. Kak ${pusatIdentity.user.nama || uid}\n` +
-          `Kode reseller ${kode}, Saldo ICS Rp${formatRupiah(saldo)}, Profit total Rp${formatRupiah(profit)}, Profit tersedia Rp${formatRupiah(avail)}`
+          `Kode reseller ${kode}, Saldo ICS Rp${formatRupiah(saldo)}, Komisi total Rp${formatRupiah(profit)}, Komisi tersedia Rp${formatRupiah(avail)}\n\n` +
+          'Ketik TUKAR untuk ambil komisi'
       )
     )
     return
@@ -491,7 +524,10 @@ async function cmdLap(ctx) {
   const { client, event, db, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
   ensureBotSchema(db)
-  const { from, to, label } = parseRange(args[0])
+  // LAP = hari ini; LAP.TGL = tanggal bulan ini; LAP.TGL.BULAN.TAHUN = tanggal
+  // tertentu. Parser memecah titik, jadi 3 arg numerik disatukan jadi DD-MM-YYYY.
+  const lapArg = args.length >= 3 ? `${args[0]}-${args[1]}-${args[2]}` : args[0]
+  const { from, to, label } = parseRange(lapArg)
 
   // Id jaringan: uplink = seluruh rantainya; downline = self + descendants.
   let uid
@@ -524,7 +560,8 @@ async function cmdLap(ctx) {
     return
   }
 
-  // Ringkasan untuk uplink (analog admin tenant): Trx/Omzet/Modal/Profit.
+  // Ringkasan untuk uplink (analog admin tenant): Trx/Omzet/Modal/Komisi.
+  // Ayat "Profit" diganti "Komisi" agar sebutan uplink konsisten.
   let head = ''
   if (pusatIdentity.kind === 'uplink') {
     const s = db.raw
@@ -537,7 +574,7 @@ async function cmdLap(ctx) {
       .get(uid, from, to)
     head =
       `Trx: ${s.n} Omzet: ${formatRupiah(s.omzet)} Modal: ${formatRupiah(s.modal)} ` +
-      `Profit: ${formatRupiah(s.profit)}`
+      `Komisi: ${formatRupiah(s.profit)}`
   } else if (networkIds) {
     // Downline: sama model ringkasan. Modal = omzet − komisi diterima (uang
     // bersih yang keluar), sehingga Omzet = Modal + Komisi diterima.
@@ -723,7 +760,7 @@ async function cmdBeli(ctx) {
   const { client, event, pusatReply, args } = ctx
   const jid = event.key.remoteJid
   if (args.length < 2) {
-    await client.message.send(jid, pusatReply('Gunakan format: BELI.KODE.TUJUAN.PIN'))
+    await client.message.send(jid, pusatReply('Gunakan format: KODE.TUJUAN.PIN'))
     return
   }
   await submitBotOrder(ctx, args[0], args[1])
@@ -740,50 +777,6 @@ export async function tryPusatDirectOrder(ctx) {
   if (!batch || !batch.items.length || !batch.anyMatchedDb) return false
   for (const it of batch.items) await submitBotOrder(ctx, it.kode, it.tujuan)
   return true
-}
-
-// ================= TARIK (uplink: profit -> saldo ICS) =================
-// TARIK.NOMINAL.PIN. Profit uplink ditukar menjadi saldo di ICS lewat endpoint
-// bot /profit/convert; tanpa tiket/owner, tanpa rekening bank. Fee & minimum
-// tetap. Gagal kredit = hold dilepas, profit utuh.
-async function cmdTarik(ctx) {
-  const { client, event, db, pusatIdentity, pusatReply, args } = ctx
-  const jid = event.key.remoteJid
-  if (pusatIdentity.kind !== 'uplink') {
-    await client.message.send(jid, pusatReply('Tarik profit hanya untuk akun uplink.'))
-    return
-  }
-  if (args.length < 2) {
-    await client.message.send(jid, pusatReply('Gunakan format: TARIK.NOMINAL.PIN'))
-    return
-  }
-  const uid = pusatIdentity.user.ics_user_id
-  const nominal = parseNumber(args[0])
-  const pin = args[args.length - 1]
-  if (!verifyPin(pin, pusatIdentity.user?.pin_hash)) {
-    await client.message.send(jid, pusatReply(PIN_SALAH))
-    return
-  }
-  const token = pusatIdentity.user?.token_ref ? decryptToken(pusatIdentity.user.token_ref) : ''
-  if (!token) {
-    await client.message.send(jid, pusatReply('Sesi ICS tidak ditemukan. Hubungkan ulang akun lewat tautan SSO.'))
-    return
-  }
-  const convert = ({ refid, amount }) => ics.bot.profitConvert(config.icsBaseUrl, token, { refid, amount })
-  const r = await requestWithdraw(db, { icsUserId: uid, nominal, convert })
-  if (!r.ok) {
-    await client.message.send(jid, pusatReply(r.error || 'Tukar profit gagal'))
-    return
-  }
-  await client.message.send(
-    jid,
-    pusatReply(
-      `Tarik ${r.idTarik} berhasil.\n` +
-        `Profit ditukar: ${formatRupiah(r.nominal)}\n` +
-        `Biaya: ${formatRupiah(r.fee)}\n` +
-        `Saldo ICS masuk: ${formatRupiah(r.net)}`
-    )
-  )
 }
 
 // ================= LNO (daftar nomor) =================
@@ -868,12 +861,12 @@ function filterDepositMethods(methods) {
   )
 }
 
-// ================= BATALDEPO (batalkan tiket deposit pending) =================
-// BATAL.DEPO / BATALDEPO / BATAL.DEPO.<nomor|refid> → batalkan tiket di ICS
+// ================= BATAL TIKET (batalkan tiket deposit pending) =================
+// BATAL.TIKET / BTIKET / BATAL.TIKET.<nomor|refid> → batalkan tiket di ICS
 // (status unpaid → failed) + tandai di bot. Guard deposit satu-aktif hanya
 // lepas setelah ini sukses. Tanpa arg: batalkan satu-satunya pending, atau
 // tampilkan daftar untuk dipilih.
-async function cmdBatalDepo(ctx) {
+async function cmdBatalTiket(ctx) {
   const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
 
@@ -889,9 +882,9 @@ async function cmdBatalDepo(ctx) {
     return
   }
 
-  // Alias: BATAL.DEPO / BATALDEPO. Arg opsional: nomor urut (1..n) atau refid.
+  // Alias: BATAL.TIKET / BTIKET. Arg opsional: nomor urut (1..n) atau refid.
   const rest = [...args]
-  if (String(rest[0] ?? '').toLowerCase() === 'depo' || String(rest[0] ?? '').toLowerCase() === 'deposit') rest.shift()
+  if (String(rest[0] ?? '').toLowerCase() === 'tiket') rest.shift()
   const arg = String(rest[0] ?? '').trim().toUpperCase()
   const isDownline = pusatIdentity.kind === 'downline'
   const ownerAgenId = isDownline ? pusatIdentity.agen.id : 0
@@ -915,7 +908,7 @@ async function cmdBatalDepo(ctx) {
         .join('\n')
       await client.message.send(
         jid,
-        pusatReply(`Pilih tiket yang dibatalkan:\n${list}\n\nKetik: BATAL.DEPO.<nomor>`)
+        pusatReply(`Pilih tiket yang dibatalkan:\n${list}\n\nKetik: BATAL.TIKET.<nomor>`)
       )
       return
     }
@@ -930,7 +923,7 @@ async function cmdBatalDepo(ctx) {
 
   // Cek keberadaan pemilik tiket dulu (di luar lock) untuk menentukan kunci;
   // lalu lock per pemilik & cek ulang di dalam, supaya batal tidak balapan
-  // dengan DEPO baru dari pemilik yang sama.
+  // dengan TIKET baru dari pemilik yang sama.
   const ownerRow = db.raw.prepare(`SELECT agen_id FROM deposit_ticket WHERE refid = ?`).get(refid)
   const ownerKey = `agen:${Number(ownerRow?.agen_id) || 0}`
   await withDepositLock(ownerKey, async () => {
@@ -957,14 +950,15 @@ async function cmdBatalDepo(ctx) {
   })
 }
 
-// ================= DEPO (deposit downline/uplink atas nama uplink) =================
-// DEPO → daftar metode; DEPO.NOMINAL.METODE → buat tiket atas nama uplink.
-// Uang masuk rekening owner. Downline: saldo ICS U + saldo bot downline bertambah.
-// Uplink: hanya saldo ICS U bertambah (tanpa kredit saldo bot).
+// ================= TIKET (deposit downline/uplink atas nama uplink) =================
+// TIKET → metode deposit (+ tiket pending bila ada); TIKET.NOMINAL.METODE → buat
+// tiket atas nama uplink. Uang masuk rekening owner. Downline: saldo ICS U +
+// saldo bot downline bertambah. Uplink: hanya saldo ICS U bertambah (tanpa kredit
+// saldo bot).
 //
 // Nominal & daftar metode mengikuti aturan ICS. `/bot/deposit/methods` hanya
 // memberi {code,name,type}; rentang min/max nominal ada di `/bot/deposit/bank-methods`.
-async function cmdDepo(ctx) {
+async function cmdTiket(ctx) {
   const { client, event, db, icsDb, pusatIdentity, pusatReply, args } = ctx
   const jid = event.key.remoteJid
 
@@ -986,19 +980,37 @@ async function cmdDepo(ctx) {
   const agenId = pusatIdentity.kind === 'downline' ? pusatIdentity.agen.id : 0
 
   if (!args.length) {
+    // TIKET tanpa arg: tampilkan metode + tiket pending milik pemilik ini.
     try {
       const res = await listBankDepositMethods(token)
       const methods = filterDepositMethods(res?.data ?? [])
-      const lines = methods.map((m) => {
-        const min = Number(m.min_amount) || 0
-        const max = Number(m.max_amount) || 0
-        const range = min || max ? ` (Rp${formatRupiah(min)}–Rp${formatRupiah(max)})` : ''
-        return `• ${m.code} — ${m.name}${range}`
-      })
-      await client.message.send(
-        jid,
-        pusatReply(`*Metode deposit:*\n${lines.join('\n')}\n\nBuat tiket: DEPO.NOMINAL.METODE`)
-      )
+      const body = []
+      if (methods.length) {
+        body.push('Metode deposit')
+        for (const m of methods) {
+          const bank = m.bank_name || m.code || ''
+          const acc = m.account_number || ''
+          body.push(`•  ${bank} ${acc}`.trimEnd())
+        }
+        const aN = methods.find((m) => m.account_name)?.account_name
+        if (aN) body.push(`A/n ${aN}`)
+      } else {
+        body.push('Belum ada metode deposit tersedia')
+      }
+      const pending = listPendingDeposits(db, agenId)
+      if (pending.length) {
+        body.push('')
+        body.push('Deposit menunggu pembayaran:')
+        for (const t of pending) {
+          const meta = `${t.refid} ${formatRupiah(t.transfer_amount)}${t.expires_at ? ` (s/d ${formatWib(t.expires_at)})` : ''}`
+          body.push(`•  ${meta}`)
+        }
+        body.push('')
+        body.push('Lunasi transfer tersebut, atau batalkan dulu dengan: BATAL.TIKET')
+      }
+      body.push('')
+      body.push('Buat tiket: TIKET.NOMINAL.BANK')
+      await client.message.send(jid, pusatReply(body.join('\n')))
     } catch (err) {
       await client.message.send(jid, pusatReply(`Gagal ambil metode deposit: ${err.message}`))
     }
@@ -1014,18 +1026,18 @@ async function cmdDepo(ctx) {
       jid,
       pusatReply(
         malformed
-          ? 'Format nominal salah. Titik ribuan harus 3 digit per grup (10.000 / 1.000.000), atau tanpa titik (100000). Contoh: DEPO.10.000.bca'
+          ? 'Format nominal salah. Titik ribuan harus 3 digit per grup (10.000 / 1.000.000), atau tanpa titik (100000). Contoh: TIKET.10.000.bca'
           : 'Nominal deposit tidak valid.'
       )
     )
     return
   }
   if (!method) {
-    await client.message.send(jid, pusatReply('Gunakan format: DEPO.NOMINAL.METODE'))
+    await client.message.send(jid, pusatReply('Gunakan format: TIKET.NOMINAL.METODE'))
     return
   }
   if (DEPRECATED_METHODS.has(method)) {
-    await client.message.send(jid, pusatReply('Metode QRIS sudah tidak tersedia. Ketik DEPO untuk daftar metode.'))
+    await client.message.send(jid, pusatReply('Metode QRIS sudah tidak tersedia. Ketik TIKET untuk daftar metode.'))
     return
   }
 
@@ -1040,7 +1052,7 @@ async function cmdDepo(ctx) {
     return
   }
   if (!def) {
-    await client.message.send(jid, pusatReply('Metode deposit tidak tersedia. Ketik DEPO untuk daftar metode.'))
+    await client.message.send(jid, pusatReply('Metode deposit tidak tersedia. Ketik TIKET untuk daftar metode.'))
     return
   }
   const min = Math.max(1000, Number(def.min_amount) || 0)
@@ -1069,7 +1081,7 @@ async function cmdDepo(ctx) {
         jid,
         pusatReply(
           `Masih ada deposit menunggu pembayaran:\n${list}\n\n` +
-            'Lunasi transfer tersebut, atau batalkan dulu dengan: BATAL.DEPO\n' +
+            'Lunasi transfer tersebut, atau batalkan dulu dengan: BATAL.TIKET\n' +
             'Setelah lunas/batal, buat deposit baru.'
         )
       )
@@ -1104,39 +1116,43 @@ const PUSAT_OVERVIEW =
   '• FORMAT3 : Kelola Downline & Markup\n' +
   '• FORMAT4 : Akun & Nomor'
 
-// Menu per role: uplink tak punya saldo bot (tanpa DEPO/TUKAR); downline tak
-// bisa tarik profit uplink. Sisa command sama.
+// Menu per role: uplink tak punya saldo bot (tanpa TIKET/TUKAR downline);
+// downline tak bisa tukar komisi uplink. Sisa command sama.
 function pusatFormats(kind) {
   const isUplink = kind === 'uplink'
   const format2 = [
     '*FORMAT 2 (DEPOSIT & TAMBAH AGEN)*',
-    '• Deposit : DEPO.NOMINAL.METODE',
-    '• Batalkan Deposit : BATAL.DEPO',
+    '• Metode Deposit : TIKET',
+    '• Buat Tiket : TIKET.NOMINAL.METODE',
+    '• Batalkan Deposit : BATAL.TIKET',
     '• Tambah Agen : DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN',
   ]
   const format4 = ['*FORMAT 4 (AKUN & NOMOR)*']
-  if (isUplink) format4.push('• Tarik Profit ke Saldo ICS : TARIK.NOMINAL.PIN')
+  if (isUplink) format4.push('• Tukar Komisi Uplink ke Saldo ICS : TUKAR.NOMINAL.PIN')
   format4.push('• Tambah No Paralel : TNO.NOHP.PIN', '• Hapus No Paralel : HNO.NOHP.PIN', '• Cek Daftar Nomor : LNO')
   if (!isUplink) format4.push('• Tukar Komisi : TUKAR')
   return {
     format1:
       '*FORMAT 1 (TRANSAKSI & CEK SALDO)*\n' +
-      '• Beli : BELI.KODE.TUJUAN.PIN\n' +
+      '• Beli : KODE.TUJUAN.PIN\n' +
       '• Cek Saldo : SAL\n' +
       '• Cek Harga : CH.KODE\n' +
-      '• Laporan : LAP[.HARI|MINGGU|BULAN|TANGGAL]\n' +
-      '• Mutasi : REK',
+      '• Laporan Hari Ini : LAP\n' +
+      '• Laporan Tanggal : LAP.TGL\n' +
+      '• Laporan Tanggal Bulan Tahun : LAP.TGL.BULAN.TAHUN\n' +
+      '• Mutasi : REK\n\n' +
+      '*(Bisa tanpa PIN, spasi, bolak-balik & multi nomor)*',
     format2: format2.filter(Boolean).join('\n'),
     format3:
       '*FORMAT 3 (KELOLA DOWNLINE & MARKUP)*\n' +
       '• List Downline : LDL\n' +
-      '• Ubah Markup : MP.KODE.MARKUP.PIN\n' +
-      '• Markup Produk Jaringan : MPN.KODE.MARKUP.PIN\n' +
+      '• Ubah Markup : MP.KODEPRODUK.MARKUP.PIN\n' +
+      '• Markup Produk Jaringan : MPN.KODEPRODUK.MARKUP.PIN\n' +
       '• List Markup Jaringan : LMPN\n' +
-      '• Nonaktifkan : NA.KODE.PIN\n' +
-      '• Aktifkan : AKTIF.KODE.PIN\n' +
-      '• Hapus Agen : HAPUS.KODE.PIN\n' +
-      '• Reset PIN : GPN.KODE.PINBARU.PIN',
+      '• Nonaktifkan : NA.KODERESELLER.PIN\n' +
+      '• Aktifkan Reseller : AKTIF.KODERESELLER.PIN\n' +
+      '• Hapus Reseller : HAPUS.KODERESELLER.PIN\n' +
+      '• Reset PIN : GPN.KODERESELLER.PINBARU.PIN',
     format4: format4.join('\n'),
   }
 }
@@ -1161,19 +1177,19 @@ const HANDLERS = {
   hapus: statusHandler('HAPUS'),
   gpn: cmdGpn,
   ldl: cmdLdl,
-  tx: cmdTukar,
+  tukar: cmdTukar,
   ch: cmdCh,
   sal: cmdSal,
   lap: cmdLap,
   rek: cmdRek,
   beli: cmdBeli,
-  tarik: cmdTarik,
   tno: (ctx) => cmdTnoHno(ctx, 'TNO'),
   hno: (ctx) => cmdTnoHno(ctx, 'HNO'),
   lno: cmdLno,
-  depo: cmdDepo,
-  bataldepo: cmdBatalDepo,
-  batal: cmdBatalDepo,
+  tiket: cmdTiket,
+  batal: cmdBatalTiket,
+  bataltiket: cmdBatalTiket,
+  btiket: cmdBatalTiket,
   all: (ctx) => cmdMenu(ctx, 'all'),
   format: (ctx) => cmdMenu(ctx, 'format'),
   menu: (ctx) => cmdMenu(ctx, 'format'),
