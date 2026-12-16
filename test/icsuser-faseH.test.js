@@ -110,6 +110,38 @@ test('REK uplink: menampilkan transaksi jaringan di bawahnya', async () => {
   assert.match(text, /Refund X 0811/)
 })
 
+test('REK uplink: deposit ikut tampil sebagai baris kredit', async () => {
+  const icsDb = openIcsDb(process.env.ICS_USERS_PATH)
+  icsDb.upsertUser({ icsUserId: 'UP-DEP', nama: 'UpDep', nohp: '081299', pinHash: '$2b$10$x', tokenRef: '' })
+  const now = Date.now()
+  // Deposit uplink (agen_id 0) tidak masuk order_queue/mutasi; disimpan di deposit_seen.
+  db.raw
+    .prepare(
+      `INSERT INTO deposit_seen (refid, ics_user_id, agen_id, amount, status, handled_at)
+       VALUES ('BCA123', 'UP-DEP', 0, 10355, 'success', ?)`
+    )
+    .run(iso(now))
+  // Deposit gagal tidak boleh tampil (tidak mengubah saldo).
+  db.raw
+    .prepare(
+      `INSERT INTO deposit_seen (refid, ics_user_id, agen_id, amount, status, handled_at)
+       VALUES ('BCA999', 'UP-DEP', 0, 0, 'failed', ?)`
+    )
+    .run(iso(now))
+
+  const sent = []
+  const client = { message: { send: async (_j, t) => sent.push(t) } }
+  await handlePusatCommand({
+    client, event: { key: { remoteJid: 'x' } }, args: [], rawText: '', log: null,
+    sessionId: 'owner', db, icsDb, cmd: 'rek',
+    pusatIdentity: { kind: 'uplink', user: icsDb.findByIcsUserId('UP-DEP'), nohp: '081299' },
+    icsUser: icsDb.findByIcsUserId('UP-DEP'), pusatReply: (t) => t,
+  })
+  const text = sent.join('\n')
+  assert.match(text, /\+10\.355 Deposit BCA123 \(UP\)/)
+  assert.doesNotMatch(text, /BCA999/)
+})
+
 test('LAP downline: daftar transaksi seperti LAP tenant', async () => {
   const now = Date.now()
   const { ensureUplinkRoot } = await import('../src/icsuser/ledger.js')

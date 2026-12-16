@@ -586,8 +586,9 @@ async function cmdRek(ctx) {
   const jid = event.key.remoteJid
   ensureBotSchema(db)
   if (pusatIdentity.kind === 'uplink') {
-    // REK uplink = semua transaksi jaringan di bawahnya (satu uplink = satu rantai).
-    // Sama format dgn REK downline: baris kronologis, kredit + / debit minus.
+    // REK uplink = semua transaksi jaringan di bawahnya (satu uplink = satu rantai)
+    // plus deposit jaringan. Sama format dgn REK downline: baris kronologis,
+    // kredit + / debit minus.
     const uid = pusatIdentity.user.ics_user_id
     const rows = db.raw
       .prepare(
@@ -597,17 +598,39 @@ async function cmdRek(ctx) {
           ORDER BY q.created_at DESC LIMIT 25`
       )
       .all(uid)
-    if (!rows.length) {
+    // Deposit tidak masuk order_queue (uang menambah saldo ICS, bukan order),
+    // jadi gabungkan deposit_seen sukses agar barisnya ikut tampil di REK.
+    const deposits = db.raw
+      .prepare(
+        `SELECT s.refid, s.amount, s.handled_at, a.kode AS agen_kode
+           FROM deposit_seen s
+           LEFT JOIN agen a ON a.id = s.agen_id
+          WHERE s.ics_user_id = ? AND s.status = 'success'
+          ORDER BY s.handled_at DESC LIMIT 25`
+      )
+      .all(String(uid))
+    const entries = [
+      ...rows.map((q) => ({ ts: new Date(q.created_at).getTime(), q })),
+      ...deposits.map((s) => ({ ts: new Date(s.handled_at).getTime(), s })),
+    ]
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, 25)
+      .reverse()
+    if (!entries.length) {
       await client.message.send(jid, pusatReply('Belum ada transaksi jaringan'))
       return
     }
-    const lines = rows.reverse().map((q) => {
-      const d = new Date(q.created_at)
-      const p = (n) => String(n).padStart(2, '0')
-      const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+    const p = (n) => String(n).padStart(2, '0')
+    const when = (d) => `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+    const lines = entries.map((e) => {
+      if (e.s) {
+        const kode = e.s.agen_kode ? e.s.agen_kode : 'UP'
+        return `${when(new Date(e.s.handled_at))} +${formatRupiah(e.s.amount)} Deposit ${e.s.refid} (${kode})`
+      }
+      const q = e.q
       const kode = q.agen_kode ? q.agen_kode : 'UP'
       const sign = q.status === 'settled' ? '-' : '+'
-      return `${when} ${sign}${formatRupiah(q.harga_akhir)} ${q.status === 'settled' ? 'Beli' : 'Refund'} ${q.produk_kode} ${displayNohp(q.tujuan)} (${kode})`
+      return `${when(new Date(q.created_at))} ${sign}${formatRupiah(q.harga_akhir)} ${q.status === 'settled' ? 'Beli' : 'Refund'} ${q.produk_kode} ${displayNohp(q.tujuan)} (${kode})`
     })
     await client.message.send(jid, pusatReply(lines.join('\n')))
     return
