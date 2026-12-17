@@ -10,7 +10,7 @@ import {
   availableSaldo,
   recordProfit,
 } from './ledger.js'
-import { insertQueue, getQueue, nextQueued, setQueueStatus, listExpiredQueued } from './queue.js'
+import { insertQueue, getQueue, nextQueued, claimQueued, setQueueStatus, listExpiredQueued } from './queue.js'
 
 // Batas antrean per uplink di ICS (PRD #9): 30 trx/menit. Deteksi kena limit
 // dari pesan penolakan ICS; saat itu order berikutnya ditahan di antrean.
@@ -114,6 +114,8 @@ export async function placeBotOrder({
   const expiresAt = new Date(now() + queueExpireMs(db)).toISOString()
 
   db.tx(() => {
+    // Langsung in_flight: worker poll tidak boleh mengambil baris ini selama
+    // POST awal masih berjalan (refid sama terkirim dua kali → duplicate-pending).
     insertQueue(db, {
       refid,
       icsUserId: uplink.ics_user_id,
@@ -125,13 +127,17 @@ export async function placeBotOrder({
       markupAmount,
       chainSnapshot: chainSnap,
       komisiSnapshot: komisiSnap,
+      status: 'in_flight',
       createdAt,
       expiresAt,
     })
-    if (agenId) holdSaldo(db, { agenId, refid, nominal: hargaAkhir })
+    if (agenId) {
+      holdSaldo(db, { agenId, refid, nominal: hargaAkhir })
+      setHoldStatus(db, refid, 'in_flight')
+    }
   })
 
-  // Coba POST sekarang. Kena limit → biarkan queued, worker yang lanjut.
+  // Coba POST sekarang. Kena limit → kembalikan ke queued, worker yang lanjut.
   const posted = await postOrder(icsDb, uplink, token, refid, kode, tujuan, markupAmount)
   if (posted.ok && posted.status !== 'pending') {
     // sukses instan / gagal final: settle langsung, idempoten.
@@ -140,15 +146,15 @@ export async function placeBotOrder({
     } else {
       settleBotOrder(db, refid, { status: 'gagal', reason: posted.reason })
     }
-    return { ok: true, refid, immediate: posted.status, reply: posted.reply ?? '' }
+    return { ok: true, refid, immediate: posted.status, reply: posted.reply || posted.reason || '' }
   }
   if (posted.ok && posted.status === 'pending') {
-    setQueueStatus(db, refid, 'in_flight')
-    setHoldStatus(db, refid, 'in_flight')
     return { ok: true, refid, queued: false }
   }
   // POST salah (error). Limit → tahan; selain itu final gagal.
   if (posted.limit) {
+    setQueueStatus(db, refid, 'queued')
+    setHoldStatus(db, refid, 'held')
     return { ok: true, refid, queued: true, limit: true }
   }
   settleBotOrder(db, refid, { status: 'gagal', reason: posted.reason })
@@ -213,7 +219,7 @@ export function settleBotOrder(db, refid, { status, sn = '', reason = '', suppli
       const profitU = chain.reduce((s, c) => s + (c.is_uplink ? c.markup : 0), 0)
       if (profitU > 0) recordProfit(db, { icsUserId: q.ics_user_id, amount: profitU, refid })
       setHoldStatus(db, refid, 'settled')
-      setQueueStatus(db, refid, 'settled', { sn, supplierTrxId, settledAt: new Date(now()).toISOString() })
+      setQueueStatus(db, refid, 'settled', { alasan: '', sn, supplierTrxId, settledAt: new Date(now()).toISOString() })
     } else {
       // Gagal: ICS refund penuh; hold dilepas, tanpa profit/komisi.
       setHoldStatus(db, refid, 'released')
@@ -232,8 +238,14 @@ export async function processQueueOnce(db, icsDb, { getToken, notify, now = () =
   for (const uid of ids) {
     const q = nextQueued(db, uid)
     if (!q) continue
+    if (!claimQueued(db, q.refid)) continue
+    setHoldStatus(db, q.refid, 'in_flight')
     const token = getToken ? await getToken(uid) : tokenForUplink(icsDb, uid)
-    if (!token) continue // token hilang: biarkan queued, coba lagi nanti
+    if (!token) {
+      setQueueStatus(db, q.refid, 'queued')
+      setHoldStatus(db, q.refid, 'held')
+      continue // token hilang: biarkan queued, coba lagi nanti
+    }
     const posted = await postOrder(icsDb, { ics_user_id: uid }, token, q.refid, q.produk_kode, q.tujuan, q.markup_amount)
     if (posted.ok && posted.status === 'success') {
       const r = settleBotOrder(db, q.refid, { status: 'sukses' })
@@ -242,9 +254,10 @@ export async function processQueueOnce(db, icsDb, { getToken, notify, now = () =
       const r = settleBotOrder(db, q.refid, { status: 'gagal', reason: posted.reason })
       if (r) notify?.(r)
     } else if (posted.ok && posted.status === 'pending') {
-      setQueueStatus(db, q.refid, 'in_flight')
-      setHoldStatus(db, q.refid, 'in_flight')
+      // sudah in_flight sejak claim
     } else if (posted.limit) {
+      setQueueStatus(db, q.refid, 'queued')
+      setHoldStatus(db, q.refid, 'held')
       break // limit: berhenti untuk uplink ini, coba lagi di siklus berikutnya
     } else {
       const r = settleBotOrder(db, q.refid, { status: 'gagal', reason: posted.reason })

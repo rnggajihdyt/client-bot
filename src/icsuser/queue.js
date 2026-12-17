@@ -14,7 +14,7 @@ export function insertQueue(db, row) {
       `INSERT INTO order_queue
         (refid, ics_user_id, agen_id, produk_kode, tujuan, modal_bot, harga_akhir,
          markup_amount, chain_snapshot, komisi_snapshot, status, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       row.refid,
@@ -27,6 +27,7 @@ export function insertQueue(db, row) {
       row.markupAmount,
       JSON.stringify(row.chainSnapshot ?? []),
       JSON.stringify(row.komisiSnapshot ?? []),
+      row.status ?? 'queued',
       row.createdAt,
       row.expiresAt
     )
@@ -79,6 +80,15 @@ export function listExpiredQueued(db, nowMs = Date.now()) {
   ensureBotSchema(db)
   const iso = new Date(nowMs).toISOString()
   return db.raw.prepare(`SELECT * FROM order_queue WHERE status = 'queued' AND expires_at <= ?`).all(iso)
+}
+
+// Klaim atomik baris queued sebelum POST: cegah dua worker / worker vs POST
+// awal mengirim refid yang sama dua kali ke ICS.
+export function claimQueued(db, refid) {
+  ensureBotSchema(db)
+  return db.raw
+    .prepare(`UPDATE order_queue SET status = 'in_flight' WHERE refid = ? AND status = 'queued'`)
+    .run(String(refid)).changes
 }
 
 export function setQueueStatus(db, refid, status, extra = {}) {

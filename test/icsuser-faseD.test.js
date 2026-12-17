@@ -147,6 +147,35 @@ test('limit: order tetap queued + hold, worker lanjut saat lancar', async () => 
   assert.equal(getQueue(db, r.refid).status, 'in_flight')
 })
 
+test('POST awal berjalan: worker tidak boleh kirim ulang refid yang sama', async () => {
+  nextFetch = okFetch({ status: 'pending' })
+  let calls = 0
+  let release
+  globalThis.fetch = async (_url, init) => {
+    calls++
+    lastBody = init?.body ? JSON.parse(init.body) : null
+    await new Promise((r) => (release = r))
+    return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: { status: 'pending' } }) }
+  }
+  const p = placeBotOrder({
+    db, icsDb, buyer: { kind: 'uplink' }, uplink,
+    kode: 'XDA10', tujuan: '081299', token: 'jwt',
+  })
+  // beri giliran placeBotOrder sampai fetch tertahan
+  for (let i = 0; i < 5 && !release; i++) await Promise.resolve()
+  await processQueueOnce(db, icsDb, { getToken: async () => 'jwt' })
+  assert.equal(calls, 1)
+  release()
+  const r = await p
+  assert.equal(getQueue(db, r.refid).status, 'in_flight')
+
+  // pulihkan fetch global untuk test berikutnya
+  globalThis.fetch = async (_url, init) => {
+    lastBody = init?.body ? JSON.parse(init.body) : null
+    return nextFetch()
+  }
+})
+
 test('autoReleaseQueued hanya queued lewat batas; in_flight aman', () => {
   const q1 = db.raw
     .prepare(`SELECT refid FROM order_queue WHERE status='in_flight' LIMIT 1`)
