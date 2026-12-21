@@ -174,6 +174,12 @@ test('notifyDeposit: uplink lihat mitra + layer (sukses & gagal)', () => {
     assert.match(upOk, /masuk/)
     assert.match(upOk, /RS0002/)
     assert.match(upOk, /layer 2/)
+    // Notifikasi depositor sama persis dengan format TDEP kubu penyewa.
+    const mitraOk = sent.find((s) => /^Saldo Anda ditambahkan/.test(s.text)).text
+    assert.match(
+      mitraOk,
+      /^Saldo Anda ditambahkan Rp\. 1\.015 \(Tiket deposit bca\)\.\nTotal Saldo 0 \+ 1\.015 = 1\.015\.\n\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/
+    )
   } finally {
     globalThis.__waRuntime = prevRuntime
   }
