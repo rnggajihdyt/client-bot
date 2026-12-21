@@ -1569,8 +1569,17 @@ test('PRD: SD/CEKMARKUP/CMP dan fallback MP > MP2 > umum, TUKAR sebagian', async
   assert.equal(db.findAgenById(t.id).komisi, 0)
 })
 
+test('PRD: LAPPUSAT jalan untuk owner, LAPICS lama dihapus, non-owner ditolak', async () => {
+  const out = await say('628111', 'LAPPUSAT')
+  assert.match(out, /^\*Laporan Bot hari ini /)
+  assert.match(out, /Belum ada transaksi di rentang ini\.|Per akun/)
+  assert.match(await say('628111', 'LAPPUSAT.BULAN'), /^\*Laporan Bot \d{4}-\d{2}/)
+  assert.match(await say('628222', 'LAPICS'), /^Format tdk dikenal\./)
+  assert.match(await say('628222', 'LAPPUSAT'), /^Format tdk dikenal\./)
+})
+
 test('PRD: balasan command utama tanpa teks ICS', async () => {
-  const cmds = ['SAL', 'FORMAT', 'FORMAT2', 'FORMAT3', 'FORMAT4', 'FORMAT5', 'FORMAT6', 'FORMAT7', 'FORMAT8', 'FORMAT9', 'FORMAT10', 'LPRDK', 'LAP', 'REK', 'REK2', 'LIST', 'CEK.089999', 'TIKET', 'QRIS']
+  const cmds = ['SAL', 'FORMAT', 'FORMAT2', 'FORMAT3', 'FORMAT4', 'FORMAT5', 'FORMAT6', 'FORMAT7', 'FORMAT8', 'FORMAT9', 'FORMAT10', 'LPRDK', 'LAP', 'REK', 'REK2', 'LIST', 'CEK.089999', 'TIKET', 'QRIS', 'LAPPUSAT']
   for (const c of cmds) {
     const r = await say('628111', c)
     assert.doesNotMatch(r ?? '', /ICS/, c)

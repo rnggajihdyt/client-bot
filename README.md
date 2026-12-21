@@ -485,5 +485,5 @@ test/webhook.test.js        webhook/token/finalize idempoten
 npm test        # seluruh test (node:test)
 ```
 
-207 test cases lulus 100%:
+208 test cases lulus 100%:
 Cakupan: parser titik/ribuan/spasi/`K.` raw/`TIKET.<id>`/`BATAL.TIKET`, menu FORMAT1-10 + footer bersyarat, penghapusan command lama, markup MP > MP2 > umum per edge + penjumlahan antar level, DAFTAR/REG, transfer ADD/TRANS/BATALTRANS, TOPUP/KSAL, LAP/LAP.tgl/REK/REK.tgl/REK2, TUKAR sebagian/semua, SD/CEKMARKUP/CMP/CEK, A/NA/RPIN/HAPUS/UN/GP, AWA/HWA/LIST, deposit pusat (TIKET bank, TIKET.<id>, BATAL.TIKET) dan penyewa (TIKET/QRIS/TDEP/TPAY/HPAY/TQRIS/HQRIS/TLIST), `K` ke owner/admin, LAPPUSAT, tanpa teks "ICS", owner multi-role + OAuth uplink, gate apikey & onboarding, transaksi async + refund + idempoten webhook/poller, sanitasi error supplier, SESIBUAT, pairing/reconnect/watchdog, human-like, cache katalog, supervisor uptime.
