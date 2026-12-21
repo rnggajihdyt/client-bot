@@ -9,10 +9,12 @@ import * as registry from './registry.js'
 import { wipeSessionStore } from './runtime.js'
 import { formatRupiah, parseNumber } from './money.js'
 import { parseRange } from './report.js'
+import { formatText } from './menus.js'
 import { icsConfig } from './webhook.js'
 import { apiKeyPrompt, extractApiKey, setupApiKey, sameNumberProblem, sessionReadyText } from './apikey.js'
 import { createHumanController } from './human.js'
 import { tryDirectOrder } from './commands/supplier.js'
+import { stripSupplierLabel } from './orders.js'
 import { getIcsDb } from './icsuser/db.js'
 import { resolvePusatIdentity } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
@@ -20,7 +22,7 @@ import { pusatReplyText } from './icsuser/notify.js'
 import { handlePusatCommand, isPusatCommand, tryPusatDirectOrder, listPusatCommandNames } from './icsuser/commands.js'
 import { wdSettings } from './icsuser/withdraw.js'
 import { ensureBotSchema } from './icsuser/ledger.js'
-import { teksLapics } from './icsuser/report.js'
+import { teksLappusat } from './icsuser/report.js'
 
 const commandPrefix = config.commandPrefix
 const owners = (process.env.OWNERS ?? '')
@@ -49,35 +51,68 @@ const SUPER_COMMANDS = new Set(['sesi', 'sesibuat', 'sesion', 'sesioff', 'sesiha
 const SUPER_ONLY_COMMANDS = new Set(['status', 'sessions', 'cmd', 'env', 'restart'])
 
 // Owner pusat: setting penukaran profit + laporan (US-007/011).
-const OWNER_PUSAT_CMDS = new Set(['wd', 'lapics'])
+const OWNER_PUSAT_CMDS = new Set(['wd', 'lappusat'])
 
 // Menu kubu pengguna: di sesi pusat selalu dilayani menu pusat, tak pernah menu
 // tenant (TIKET/QRIS) walau pengirim owner/super yang bukan uplink.
-const PUSAT_MENU_CMDS = new Set(['all', 'format', 'format1', 'format2', 'format3', 'format4', 'menu'])
+const PUSAT_MENU_CMDS = new Set([
+  'all',
+  'format',
+  'format1',
+  'format2',
+  'format3',
+  'format4',
+  'format5',
+  'format6',
+  'format7',
+  'format8',
+  'format9',
+  'format10',
+  'menu',
+])
 
-// Menu untuk owner pusat (super): owner = super admin, satu entitas. Gabung
-// command owner-pusat + super (session). Dipakai menu all/format dan chat tak
-// dikenal di sesi pusat.
-const OWNER_PUSAT_MENU =
-  '*MENU OWNER PUSAT*\n' +
-  '_Tukar Komisi Uplink_\n' +
-  '• WD — lihat setting tukar\n' +
-  '• WD.MIN.N | WD.FEE.N — ubah minimum/biaya\n' +
-  '• LAPICS[HARI|BULAN|YYYY-MM] — laporan bot\n' +
-  '\n_Super Admin_\n' +
-  '• SESI — daftar session\n' +
-  '• SESIBUAT.ID.NOMORADMIN[.NOMORWA][LABEL]\n' +
-  '• SESION.ID / SESIOFF.ID\n' +
-  '• SESIHAPUS.ID\n' +
-  '• LAPTRX.ID[HARI|BULAN|YYYY-MM-DD]\n' +
-  '• WEBREPORT — link web report'
+// Menu owner pusat (super): FORMAT10.
+const OWNER_PUSAT_MENU = formatText('format10', { kubu: 'pusat', ownerPusat: true })
 
 // A deactivated mitra may still read its own status, the menus and reach admin.
-const ALLOWED_WHEN_INACTIVE = new Set(['sal', 'format', 'format1', 'format2', 'format3', 'format4', 'all', 'menu', 'help', 'cs'])
+const ALLOWED_WHEN_INACTIVE = new Set([
+  'sal',
+  'format',
+  'format1',
+  'format2',
+  'format3',
+  'format4',
+  'format5',
+  'format6',
+  'format7',
+  'format8',
+  'format9',
+  'format10',
+  'all',
+  'menu',
+  'help',
+  'k',
+])
 
 // While the session has no supplier key only these get through; the key itself
 // is accepted from any reply (see the setup gate in handleMessage).
-const ALLOWED_WITHOUT_APIKEY = new Set(['format', 'format1', 'format2', 'format3', 'format4', 'all', 'menu', 'help', 'cs'])
+const ALLOWED_WITHOUT_APIKEY = new Set([
+  'format',
+  'format1',
+  'format2',
+  'format3',
+  'format4',
+  'format5',
+  'format6',
+  'format7',
+  'format8',
+  'format9',
+  'format10',
+  'all',
+  'menu',
+  'help',
+  'k',
+])
 
 // Incoming button/list replies arrive as ordinary `message` events with a
 // buttonsResponseMessage / listResponseMessage payload — not a separate event.
@@ -207,7 +242,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         client,
         event.key.remoteJid,
         `*Session ${sessionId} salah konfigurasi*\nNomor admin = nomor bot (${displayNohp(session.pairing_phone)}).\n` +
-          `Hapus dan buat ulang dari nomor owner:\nSESIHAPUS.${sessionId}\nSESIBUAT.${sessionId}.NOMORADMIN.NOMORBOT[LABEL]`,
+          `Hapus dan buat ulang dari nomor owner:\nSESIHAPUS.${sessionId}\nSESIBUAT.${sessionId}.<nomoradmin>.<nomorbot>.<label>`,
         undefined,
         log
       )
@@ -226,8 +261,16 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
 
     // Rute command kubu pengguna (uplink/downline) lebih dulu, sebelum guard
     // tenant/super. Command pusat tak didaftarkan ke registry global.
+    // Owner yang juga uplink tetap boleh menjalankan command owner/super:
+    // biarkan jatuh ke routing owner di bawah, hak owner tetap aktif.
     const pusatKind = pusatIdentity?.kind
-    if (pusatKind === 'uplink' || pusatKind === 'downline') {
+    const ownerOverride =
+      isSuper &&
+      (OWNER_PUSAT_CMDS.has(parsed.cmd) ||
+        SUPER_COMMANDS.has(parsed.cmd) ||
+        SUPER_ONLY_COMMANDS.has(parsed.cmd) ||
+        parsed.cmd === 'topup')
+    if ((pusatKind === 'uplink' || pusatKind === 'downline') && !ownerOverride) {
       const pctx = {
         client,
         event,
@@ -240,6 +283,8 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         pusatIdentity,
         icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
         pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
+        isSuper,
+        owners,
       }
       if (isPusatCommand(parsed.cmd)) {
         try {
@@ -264,11 +309,8 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     // maupun super. Uplink/downline sudah ditangani blok di atas; sisanya di sini
     // berarti owner (super) atau identitas pusat lain yang bukan pengguna.
     if (pusatSession && PUSAT_MENU_CMDS.has(parsed.cmd)) {
-      if (isSuper) {
-        await safeSend(client, event.key.remoteJid, OWNER_PUSAT_MENU, undefined, log)
-        return
-      }
-      const menuIdentity = { kind: 'uplink', user: null }
+      const menuIdentity = pusatIdentity ?? { kind: 'foreign' }
+      const menuKey = parsed.cmd === 'menu' ? 'format' : parsed.cmd
       try {
         await handlePusatCommand({
           client,
@@ -280,12 +322,41 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           db,
           icsDb: icsUserDb(),
           pusatIdentity: menuIdentity,
-          icsUser: null,
+          icsUser: menuIdentity.kind === 'uplink' ? menuIdentity.user : null,
           pusatReply: (t) => pusatReplyText(menuIdentity, t),
-          cmd: parsed.cmd,
+          cmd: menuKey,
+          isSuper,
+          owners,
         })
       } catch (err) {
         log.error({ err, cmd: parsed.cmd }, 'pusat menu failed')
+        await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+      }
+      return
+    }
+
+    // Owner pusat di sesi pusat: TOPUP tanpa PIN (tanpa identitas uplink/downline).
+    if (pusatSession && isSuper && parsed.cmd === 'topup') {
+      const ownIdentity = pusatIdentity ?? { kind: 'foreign' }
+      try {
+        await handlePusatCommand({
+          client,
+          event,
+          args: parsed.args,
+          rawText: text,
+          log,
+          sessionId,
+          db,
+          icsDb: icsUserDb(),
+          pusatIdentity: ownIdentity,
+          icsUser: ownIdentity.kind === 'uplink' ? ownIdentity.user : null,
+          pusatReply: (t) => pusatReplyText(ownIdentity, t),
+          cmd: parsed.cmd,
+          isSuper,
+          owners,
+        })
+      } catch (err) {
+        log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
         await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
       }
       return
@@ -332,7 +403,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           await safeSend(
             client,
             event.key.remoteJid,
-            `API key belum benar: ${err.message}\nKirim lagi: APIKEY.KEY`,
+            `API key belum benar: ${stripSupplierLabel(err.message)}\nKirim lagi: APIKEY.KEY`,
             undefined,
             log
           )
@@ -409,13 +480,13 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   // ---- owner pusat: setting tukar komisi uplink + laporan (US-007/011) ----
   async function handleOwnerPusat(event, parsed) {
     const jid = event.key.remoteJid
-    const reply = (msg) => safeSend(client, jid, msg, undefined, log)
+    const reply = (msg) => safeSend(client, jid, stripSupplierLabel(msg), undefined, log)
     ensureBotSchema(db)
     const args = parsed.args
 
-    if (parsed.cmd === 'lapics') {
+    if (parsed.cmd === 'lappusat') {
       const range = parseRange(args[0])
-      await reply(teksLapics(db, range))
+      await reply(teksLappusat(db, range))
       return
     }
 
@@ -460,7 +531,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     }
     const fn = commands[parsed.cmd]
     if (!fn) {
-      await reply('*Super admin*\n• SESI — daftar session\n• SESIBUAT.ID.NOMORADMIN[.NOMORWA][LABEL]\n• SESION.ID / SESIOFF.ID\n• SESIHAPUS.ID\n• LAPTRX.ID[HARI|BULAN|YYYY-MM-DD]\n• WEBREPORT — link web report')
+      await reply(OWNER_PUSAT_MENU)
       return
     }
     try {
@@ -474,7 +545,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   async function listSessions(reply) {
     const rows = registry.listSessions()
     if (!rows.length) {
-      await reply('Belum ada session. Buat: SESIBUAT.ID.NOMORADMIN')
+      await reply('Belum ada session. Buat: SESIBUAT.<id>.<nomoradmin>.<nomorwa>.<label>')
       return
     }
     const lines = rows.map((s) => {
@@ -487,7 +558,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         : s.status
       return `• ${s.id} — ${role} — WA ${wa} — ${status}${s.label ? ` — ${s.label}` : ''}`
     })
-    await reply(`*Sessions:*\n${lines.join('\n')}\n\nLaporan: LAPTRX.ID`)
+    await reply(`*Sessions:*\n${lines.join('\n')}\n\nLaporan: LAPTRX.<id>.<periode>`)
   }
 
   // SESIBUAT.ID.NOMORADMIN.NOMORWA[LABEL]
@@ -497,7 +568,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   async function registerSession(reply, args) {
     const [id, adminRaw, waRaw, ...rest] = args
     if (!id || !adminRaw || !waRaw) {
-      await reply('Gunakan format: SESIBUAT.ID.NOMORADMIN.NOMORWA[LABEL]\nNomor admin wajib beda dengan nomor bot (WA).')
+      await reply('Gunakan format: SESIBUAT.<id>.<nomoradmin>.<nomorwa>.<label>\nNomor admin wajib beda dengan nomor bot (WA).')
       return
     }
     if (!/^[a-z0-9_-]+$/i.test(id)) {
@@ -510,7 +581,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       return
     }
     if (!/^\+?\d{8,15}$/.test(waRaw)) {
-      await reply('Nomor WA bot tidak valid (token ke-3 wajib: SESIBUAT.ID.ADMIN.WA[LABEL])')
+      await reply('Nomor WA bot tidak valid (token ke-3 wajib: SESIBUAT.<id>.<nomoradmin>.<nomorwa>.<label>)')
       return
     }
     const pairingPhone = normalizeNohp(waRaw)
@@ -583,7 +654,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   async function setSessionStatus(reply, args, status) {
     const id = args[0]
     if (!id) {
-      await reply(`Gunakan format: ${status === 'on' ? 'SESION' : 'SESIOFF'}.ID`)
+      await reply(`Gunakan format: ${status === 'on' ? 'SESION' : 'SESIOFF'}.<id>`)
       return
     }
     if (!registry.getSession(id)) {
@@ -614,7 +685,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   async function deleteSession(reply, args) {
     const id = args[0]
     if (!id) {
-      await reply('Gunakan format: SESIHAPUS.ID')
+      await reply('Gunakan format: SESIHAPUS.<id>')
       return
     }
     if (!registry.getSession(id)) {
@@ -646,7 +717,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   async function lapTrx(reply, args) {
     const id = args[0]
     if (!id) {
-      await reply('Gunakan format: LAPTRX.ID[HARI|BULAN|YYYY-MM-DD]')
+      await reply('Gunakan format: LAPTRX.<id>.<periode>')
       return
     }
     if (!registry.getSession(id)) {

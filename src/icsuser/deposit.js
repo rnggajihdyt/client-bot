@@ -88,10 +88,15 @@ export async function createBotDeposit({ db, icsDb, uplink, token, agenId, amoun
   })
   const d = res?.data ?? {}
   const transfer = Number(d.amount ?? amount) || amount
+  const bankName = String(d.bank_name || d.bank_code || method)
+  const accountNo = String(d.account_no || d.norek || '')
+  const accountName = String(d.account_name || d.an || '')
   db.raw
     .prepare(
-      `INSERT INTO deposit_ticket (refid, ics_user_id, agen_id, base_amount, transfer_amount, method, status, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+      `INSERT INTO deposit_ticket
+        (refid, ics_user_id, agen_id, base_amount, transfer_amount, method,
+         bank_name, account_no, account_name, status, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
     )
     .run(
       refid,
@@ -100,10 +105,13 @@ export async function createBotDeposit({ db, icsDb, uplink, token, agenId, amoun
       Number(d.base_amount ?? amount) || amount,
       transfer,
       String(d.bank_code || method),
+      bankName,
+      accountNo,
+      accountName,
       new Date().toISOString(),
       d.expires_at ? String(d.expires_at) : ''
     )
-  return { refid, ...d, amount: transfer }
+  return { refid, ...d, bank_name: bankName, account_no: accountNo, account_name: accountName, amount: transfer }
 }
 
 // Konfirmasi pembayaran (dari webhook atau rekonsiliasi). Idempoten per refid:
@@ -131,7 +139,7 @@ export function confirmDeposit(db, { refid, amount, status, now = () => Date.now
       if (a) {
         const saldoAkhir = a.saldo + credit
         db.addSaldo(a.id, credit)
-        db.addMutasi(a.id, 'kredit', credit, saldoAkhir, `Deposit ${refid}`)
+        db.addMutasi(a.id, 'tiket_deposit', credit, saldoAkhir, `Tiket deposit ${info.bank_name || info.method || 'BANK'} (${refid})`)
       }
     }
     db.raw.prepare(`UPDATE deposit_ticket SET status = ? WHERE refid = ?`).run(sukses ? 'success' : 'failed', String(refid))

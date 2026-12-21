@@ -12,7 +12,7 @@ export function routePusat({ identity }) {
       return { proceed: true }
 
     case 'uplink-inactive':
-      return { proceed: false, reply: 'Hubungi owner ICS' }
+      return { proceed: false, reply: 'Hubungi owner' }
 
     case 'downline-inactive':
       return { proceed: false, reply: 'Status mitra anda sedang nonaktif' }

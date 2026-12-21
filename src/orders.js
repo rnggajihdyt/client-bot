@@ -129,12 +129,12 @@ function saldoBreakdown(harga, saldoAkhir, label) {
 // - If parent is a mitra/uplink (senior_id != null): parent earns child.markup.
 export function snapshotCommission(db, mitraId, kode) {
   const nodes = db.chain(mitraId)
-  const netMap = db.jaringanMarkupMap?.(nodes.map((n) => n.id), kode) ?? new Map()
+  const maps = db.markupMaps?.(nodes.map((n) => n.id), kode) ?? { mp: new Map(), mp2: new Map() }
   const shares = []
   for (let i = 0; i < nodes.length - 1; i++) {
     const child = nodes[i]
     const parent = nodes[i + 1]
-    const markup = netMap.has(parent.id) ? netMap.get(parent.id) : Math.max(0, Number(child.markup) || 0)
+    const markup = db.edgeMarkupFor(parent, child, maps)
     if (parent.senior_id != null && markup > 0) {
       shares.push({ agen_id: parent.id, kode: parent.kode, nominal: markup })
     }

@@ -50,12 +50,12 @@ function ticketText(db, dep) {
       `Tiket dibuat pada Tanggal ${tanggal} ${jam} WIB\n` +
       `Silahkan Scan QRIS Rp. ${formatRupiah(dep.total)}\n` +
       `\nJika 10 menit Saldo tidak bertambah silahkan lapor CS\n` +
-      `Ketik CS\n` +
+      `Ketik K.<pesan>\n` +
       `Tiket Open jam 08.00 - 23.00`
     )
   }
   if (!channels.length) {
-    return `*Tiket ${dep.id_deposit}*\nNominal: ${formatRupiah(dep.nominal)}\n\nAdmin belum mengatur rekening tujuan transfer. Hubungi CS.`
+    return `*Tiket ${dep.id_deposit}*\nNominal: ${formatRupiah(dep.nominal)}\n\nAdmin belum mengatur rekening tujuan transfer. Hubungi admin.`
   }
   const rek = channels.map((c) => `${c.bank.toUpperCase()} ${c.no}`).join('\n')
   const an = [...new Set(channels.map((c) => c.an).filter(Boolean))].join(', ')
@@ -65,7 +65,7 @@ function ticketText(db, dep) {
     `${rek}\n` +
     (an ? `A.N ${an}\n` : '') +
     `\nJika 10 menit Saldo tidak bertambah silahkan lapor CS\n` +
-    `Ketik CS\n` +
+    `Ketik K.<pesan>\n` +
     `Tiket Open jam 08.00 - 23.00`
   )
 }
@@ -74,7 +74,7 @@ function ticketText(db, dep) {
 function pendingTicketText(db, dep) {
   return (
     `Masih ada tiket Rp${formatRupiah(dep.total)} dengan id ${dep.id_deposit} yang belum di bayar.\n\n` +
-    `${ticketText(db, dep)}\n\nBatalkan dengan BTL.${dep.id_deposit}.PIN bila ingin membuat tiket baru.`
+    `${ticketText(db, dep)}\n\nBatalkan dengan BATAL.TIKET.${dep.id_deposit} bila ingin membuat tiket baru.`
   )
 }
 
@@ -135,15 +135,10 @@ async function createTicket({ client, event, mitra, args, db }, method) {
       await client.message.send(jid, pendingTicketText(db, pending))
       return
     }
-    await client.message.send(jid, `Gunakan format: ${method === 'qris' ? 'QRIS' : 'TIKET'}.NOMINAL.PIN`)
+    await client.message.send(jid, `Gunakan format: ${method === 'qris' ? 'QRIS' : 'TIKET'}.<jmlh>`)
     return
   }
 
-  const pin = args[args.length - 1]
-  if (!verifyPin(pin, mitra.pin_hash)) {
-    await client.message.send(jid, PIN_SALAH)
-    return
-  }
   const nominal = parseNumber(args[0])
   if (!Number.isInteger(nominal) || nominal < TICKET_MIN) {
     await client.message.send(jid, `Nominal minimal ${formatRupiah(TICKET_MIN)}`)
@@ -156,7 +151,7 @@ async function createTicket({ client, event, mitra, args, db }, method) {
 
   // Transfer bank dicek di sini; QRIS sudah dipastikan ada di awal.
   if (method === 'bank' && db.depositSettings().channels.length === 0) {
-    await client.message.send(jid, 'Admin belum mengatur rekening deposit. Hubungi CS.')
+    await client.message.send(jid, 'Admin belum mengatur rekening deposit. Hubungi admin.')
     return
   }
 
@@ -194,21 +189,31 @@ register({
   handler: (ctx) => createTicket(ctx, 'qris'),
 })
 
-// ---- BTL: batalkan tiket deposit sendiri ----
+// ---- BATAL.TIKET: batalkan tiket deposit sendiri tanpa PIN ----
 register({
-  name: 'btl',
-  description: 'Batalkan tiket deposit: BTL.IDDEPOSIT.PIN',
+  name: 'batal',
+  description: 'Batalkan tiket deposit: BATAL.TIKET atau BATAL.TIKET.<id>',
   async handler({ client, event, mitra, args, db }) {
     const jid = event.key.remoteJid
-    const [rawId, pin] = args
-    if (!rawId || !pin) {
-      await client.message.send(jid, 'Gunakan format: BTL.IDDEPOSIT.PIN')
+    if (String(args[0] ?? '').toLowerCase() !== 'tiket') {
+      await client.message.send(jid, 'Gunakan format: BATAL.TIKET atau BATAL.TIKET.<id>')
       return
     }
-    const id = rawId.toUpperCase()
-    if (!verifyPin(pin, mitra.pin_hash)) {
-      await client.message.send(jid, PIN_SALAH)
-      return
+    const pending = db.raw
+      .prepare(`SELECT * FROM deposit WHERE agen_id = ? AND status = 'pending' ORDER BY id DESC`)
+      .all(mitra.id)
+    let id = String(args[1] ?? '').trim().toUpperCase()
+    if (!id) {
+      if (!pending.length) {
+        await client.message.send(jid, 'Tidak ada tiket pending.')
+        return
+      }
+      if (pending.length > 1) {
+        const list = pending.map((d, i) => `${i + 1}. ${d.id_deposit} Rp${formatRupiah(d.total)}`).join('\n')
+        await client.message.send(jid, `Pilih tiket yang dibatalkan:\n${list}\n\nKetik: BATAL.TIKET.<id>`)
+        return
+      }
+      id = pending[0].id_deposit
     }
     const dep = db.getDeposit(id)
     if (!dep || dep.agen_id !== mitra.id) {
@@ -272,7 +277,7 @@ register({
     db.tx(() => {
       db.addSaldo(dep.agen_id, kredit)
       saldoAkhir = db.findAgenById(dep.agen_id).saldo
-      db.addMutasi(dep.agen_id, 'kredit', kredit, saldoAkhir, `Tiket deposit ${dep.bank || 'BANK'} (${id})`)
+      db.addMutasi(dep.agen_id, 'tiket_deposit', kredit, saldoAkhir, `Tiket deposit ${dep.bank || 'BANK'} (${id})`)
       db.setDepositStatus(id, 'sukses')
     })
 

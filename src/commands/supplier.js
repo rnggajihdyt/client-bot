@@ -15,6 +15,8 @@ import {
 import { extractApiKey, setupApiKey } from '../apikey.js'
 import { ensureFreshCatalog } from '../catalog.js'
 import { displayNohp, normalizeNohp, toIcs, toJid } from '../utils.js'
+import { mergeThousands } from '../parse.js'
+import { parseTanggalWib } from '../report.js'
 
 const ADMIN_ONLY = 'Khusus admin'
 const PIN_SALAH = 'PIN salah'
@@ -39,7 +41,7 @@ register({
       const current = db.getSetting('ics_apikey')
       await client.message.send(
         event.key.remoteJid,
-        `Gunakan format: APIKEY.KEY\n` + `API key saat ini: ${current ? `${current.slice(0, 10)}…` : '(belum diisi)'}`
+        `Gunakan format: APIKEY.KEY\n` + `API key saat ini: ${current ? '(terisi)' : '(belum diisi)'}`
       )
       return
     }
@@ -52,7 +54,7 @@ register({
       )
     } catch (err) {
       log?.warn({ err: err?.message }, 'apikey ditolak ICS')
-      await client.message.send(event.key.remoteJid, `API key ditolak: ${err.message}`)
+      await client.message.send(event.key.remoteJid, `API key ditolak: ${stripSupplierLabel(err.message)}`)
     }
   },
 })
@@ -67,9 +69,11 @@ export { isUpstreamBalanceError, sanitizeOrderErrorForMitra }
 
 // Parse one line into one or more { kode, tujuan, pin } order items.
 export function parseOrderLine(line, lookupProduct) {
-  const tokens = String(line ?? '')
-    .trim()
-    .split(/[.\s]+/)
+  const raw = mergeThousands(String(line ?? '').trim())
+  if (!raw) return null
+  // Titik memisah field; tanpa titik, shorthand spasi tetap didukung.
+  const tokens = (raw.includes('.') ? raw.split('.') : raw.split(/\s+/))
+    .map((s) => s.trim())
     .filter(Boolean)
   if (!tokens.length) return null
   const explicitBeli = tokens[0].toLowerCase() === 'beli'
@@ -339,76 +343,99 @@ register({
 })
 
 // ---- CEK ----
-// CEK -> daftar transaksi pending sendiri.
-// CEK.TUJUAN -> transaksi paling terakhir untuk tujuan tsb (juga tetap dukung CEK.IDTRX).
+function wibParts(iso) {
+  const d = new Date(new Date(iso).getTime() + 7 * 60 * 60 * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  return {
+    tanggal: `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${String(d.getUTCFullYear()).slice(-2)}`,
+    jam: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`,
+  }
+}
+
+function statusCek(status) {
+  if (status === 'sukses') return 'Sukses'
+  if (status === 'gagal') return 'Gagal'
+  return 'Pending'
+}
+
 register({
   name: 'cek',
-  description: 'Cek status transaksi: CEK / CEK.TUJUAN (ambil terakhir)',
+  description: 'Cek status transaksi terakhir: CEK.<nomor>',
   async handler({ client, event, mitra, args, db }) {
     const target = args[0]
     if (!target) {
-      const pending = db.pendingTransaksiOf(mitra.id)
-      const text = pending.length
-        ? pending.map((t) => `• ${t.id_trx} — ${t.produk_kode} → ${displayNohp(t.tujuan)} (proses)`).join('\n')
-        : 'Tidak ada transaksi diproses.'
-      await client.message.send(event.key.remoteJid, `*Transaksi diproses:*\n${text}`)
+      await client.message.send(event.key.remoteJid, 'Gunakan format: CEK.<nomor>')
       return
     }
-    const isAdmin = mitra.senior_id == null
-    const allowedIds = isAdmin ? null : [mitra.id]
-
-    // 1. Cek berdasarkan nomor tujuan (paling terakhir).
-    let trx = db.getLatestTransaksiByTujuan(target, allowedIds)
-
-    // 2. Fallback: cek berdasarkan IDTRX (tetap kompatibel).
-    if (!trx) {
-      const byId = db.getTransaksi(target)
-      const allowed =
-        byId && (byId.agen_id === mitra.id || (isAdmin && db.descendants(mitra.id).includes(byId.agen_id)))
-      if (allowed) trx = byId
-    }
-
+    const trx = db.getLatestTransaksiByTujuan(target, [mitra.id])
     if (!trx) {
       await client.message.send(event.key.remoteJid, 'Transaksi tidak ditemukan')
       return
     }
+    const { tanggal, jam } = wibParts(trx.created_at)
+    const st = statusCek(trx.status)
+    const sn = st === 'Sukses' ? trx.sn || '' : ''
     await client.message.send(
       event.key.remoteJid,
-      `ID: ${trx.id_trx}\nProduk: ${trx.produk_kode}\nTujuan: ${displayNohp(trx.tujuan)}\nStatus: ${trx.status}` +
-        `${trx.sn ? `\nSN: ${trx.sn}` : ''}\nHarga: ${formatRupiah(trx.harga_efektif)}`
+      `@${tanggal}\n${trx.agen_kode ?? mitra.kode} ${trx.produk_kode}.${displayNohp(trx.tujuan)} ${jam} ${st} SN: ${sn}`
     )
   },
 })
 
-// ---- REK ----
-register({
-  name: 'rek',
-  description: 'Mutasi saldo & komisi: REK',
-  async handler({ client, event, mitra, db }) {
-    const rows = db.mutasiOf(mitra.id, REK_MAX_ROWS)
-    if (!rows.length) {
-      await client.message.send(event.key.remoteJid, 'Belum ada mutasi')
+// ---- REK / REK.tgl / REK2 ----
+const REK2_TYPES = ['topup_manual', 'kurang_saldo_manual', 'tiket_deposit', 'transfer_keluar', 'transfer_masuk']
+const INVALID_TGL =
+  'Tanggal tidak valid. Gunakan format DD, DD-MM-YYYY, atau DD/MM/YYYY (zona WIB). Contoh: REK.17'
+
+function mutasiLine(m) {
+  const d = new Date(new Date(m.created_at).getTime() + 7 * 60 * 60 * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  const when = `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)} ${p(d.getUTCHours())}.${p(d.getUTCMinutes())}`
+  const minus = ['debit', 'transfer_keluar', 'kurang_saldo_manual'].includes(m.tipe)
+  return `${when} ${m.keterangan} ${minus ? '-' : '+'}${formatRupiah(m.nominal)} saldo ${formatRupiah(m.saldo_akhir)}`
+}
+
+async function rekHandler(ctx, onlyManual) {
+  const { client, event, mitra, args, db } = ctx
+  const jid = event.key.remoteJid
+  let range = {}
+  if (args[0]) {
+    const tgl = parseTanggalWib(args[0])
+    if (tgl.error) {
+      await client.message.send(jid, INVALID_TGL)
       return
     }
-    // Urut kronologis (lama → baru), debit bertanda minus, kredit tanpa tanda.
-    const lines = rows.reverse().map((m) => {
-      const d = new Date(m.created_at)
-      const p = (n) => String(n).padStart(2, '0')
-      const when = `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-      const sign = m.tipe === 'debit' ? '-' : ''
-      return `${when} ${sign}${formatRupiah(m.nominal)} ${m.keterangan}`
-    })
-    // Maks 100 baris per pesan; sisanya jadi bubble berikutnya, saldo akhir di pesan terakhir.
-    for (let i = 0; i < lines.length; i += REK_PER_MSG) {
-      const chunk = lines.slice(i, i + REK_PER_MSG)
-      const last = i + REK_PER_MSG >= lines.length
-      if (last) chunk.push(`Saldo akhir Rp. ${formatRupiah(mitra.saldo)}`)
-      await client.message.send(event.key.remoteJid, chunk.join('\n'))
-    }
-  },
+    range = { from: tgl.from, to: tgl.to }
+  }
+  const rows = db.listMutasi({
+    agenId: mitra.id,
+    from: range.from,
+    to: range.to,
+    types: onlyManual ? REK2_TYPES : null,
+    limit: REK_MAX_ROWS,
+  })
+  if (!rows.length) {
+    await client.message.send(jid, 'Belum ada mutasi')
+    return
+  }
+  const lines = rows.reverse().map(mutasiLine)
+  for (let i = 0; i < lines.length; i += REK_PER_MSG) {
+    const chunk = lines.slice(i, i + REK_PER_MSG)
+    const last = i + REK_PER_MSG >= lines.length
+    if (last) chunk.push(`Saldo akhir Rp. ${formatRupiah(mitra.saldo)}`)
+    await client.message.send(jid, chunk.join('\n'))
+  }
+}
+
+register({
+  name: 'rek',
+  description: 'Mutasi saldo: REK atau REK.<tgl>',
+  handler: (ctx) => rekHandler(ctx, false),
 })
 
-// ---- BTL ----
-// Reserved for cancelling a deposit; deposit flow not built yet, so BTL is a
-// stub in ppob-core.js. Do not re-add the old local order-cancel here.
+register({
+  name: 'rek2',
+  description: 'Mutasi manual, tiket, transfer: REK2',
+  handler: (ctx) => rekHandler(ctx, true),
+})
 

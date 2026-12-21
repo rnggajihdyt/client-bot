@@ -11,7 +11,7 @@ process.env.OWNERS = '08120001'
 
 const { openDb } = await import('../src/db.js')
 const { ensureBotSchema } = await import('../src/icsuser/ledger.js')
-const { rekapBot, teksLapics, lastMonthRange, parseRange } = await import('../src/icsuser/report.js')
+const { rekapBot, teksLappusat, lastMonthRange, parseRange } = await import('../src/icsuser/report.js')
 const { handlePusatCommand } = await import('../src/icsuser/commands.js')
 const { openIcsDb } = await import('../src/icsuser/db.js')
 
@@ -45,14 +45,15 @@ test('rekapBot: agregasi per uplink + downline', () => {
   assert.equal(r.perDownline[0].trx, 3)
 })
 
-test('teksLapics: memuat baris akun + downline', () => {
-  const t = teksLapics(db, { from: '2026-11-01', to: '2026-12-01', label: '2026-11' })
-  assert.match(t, /LAPICS 2026-11/)
+test('teksLappusat: memuat baris akun + downline tanpa teks ICS', () => {
+  const t = teksLappusat(db, { from: '2026-11-01', to: '2026-12-01', label: '2026-11' })
+  assert.match(t, /Laporan Bot 2026-11/)
   assert.match(t, /Akun U1/)
   assert.match(t, /D1/)
+  assert.doesNotMatch(t, /\bICS\b/)
 })
 
-test('parseRange: LAPICS pakai rentang sama LAP', () => {
+test('parseRange: LAPPUSAT pakai rentang sama LAP', () => {
   const r = parseRange('bulan')
   assert.ok(r.from && r.to)
 })
@@ -64,14 +65,13 @@ test('lastMonthRange: bulan lalu', () => {
   assert.equal(r.label, '2026-11')
 })
 
-test('REK: komisi_masuk tidak sejajar di riwayat saldo, muncul saat TUKAR', async () => {
+test('REK: mutasi lengkap (debit, komisi, TUKAR) urut kronologis', async () => {
   // Downline dengan komisi masuk + satu debit beli.
   const mitra = db.createAgen({ nama: 'M', kota: '', nohp: '0899', seniorId: d1.id, markup: 0, pin: '1234' })
   db.addMutasi(mitra.id, 'debit', 500, 0, 'Beli X 0811')
   db.addMutasi(mitra.id, 'komisi_masuk', 200, 0, 'Komisi X dari 0811')
-  // TUKAR memindahkan komisi ke saldo (dua baris: komisi_tukar + kredit).
-  db.addMutasi(mitra.id, 'komisi_tukar', -200, 0, 'TUKAR komisi')
-  db.addMutasi(mitra.id, 'kredit', 200, 200, 'TUKAR komisi ke saldo')
+  // TUKAR memindahkan komisi ke saldo (komisi_tukar kredit).
+  db.addMutasi(mitra.id, 'komisi_tukar', 200, 200, 'TUKAR komisi')
 
   const sent = []
   const client = { message: { send: async (_j, t) => sent.push(t) } }
@@ -82,11 +82,11 @@ test('REK: komisi_masuk tidak sejajar di riwayat saldo, muncul saat TUKAR', asyn
     icsUser: null, pusatReply: (t) => t,
   })
   const text = sent.join('\n')
-  // Baris komisi_masuk ("Komisi X dari ...") tidak boleh muncul.
-  assert.doesNotMatch(text, /Komisi X dari/)
-  // TUKAR tetap tampil sebagai kredit saldo.
-  assert.match(text, /TUKAR komisi ke saldo/)
-  assert.match(text, /Beli X 0811/)
+  assert.match(text, /Beli X 0811 -500 saldo 0/)
+  assert.match(text, /Komisi X dari 0811 \+200 saldo 0/)
+  assert.match(text, /TUKAR komisi \+200 saldo 200/)
+  assert.match(text, /Saldo akhir 0/)
+  assert.doesNotMatch(text, /\+-/)
 })
 
 test('REK uplink: menampilkan transaksi jaringan di bawahnya', async () => {
@@ -161,14 +161,8 @@ test('LAP downline: daftar transaksi seperti LAP tenant', async () => {
     icsUser: null, pusatReply: (t) => t,
   })
   const text = sent.join('\n')
-  // Daftar per transaksi seperti LAP tenant: "X.0811 Rp.6.000 @... =Sukses (kode)".
-  assert.match(text, /X\.0811 Rp\.6\.000 @\d{2}\/\d{2}/)
-  assert.match(text, /=Sukses/)
-  assert.match(text, /=Gagal/)
-  // Downline dapat ringkasan seperti uplink (Trx/Omzet/Modal/Komisi diterima).
-  assert.match(text, /Trx: 2/)
-  assert.match(text, /Omzet: 12\.000/)
-  // Modal = omzet − komisi diterima → 12000 − 2000 = 10000.
-  assert.match(text, /Modal: 10\.000/)
-  assert.match(text, /Komisi diterima: 2\.000/)
+  // Format baris LAP sama persis kedua kubu, tanpa header/ringkasan.
+  assert.match(text, /^X\.0811 Rp6\.000 @\d{2}\/\d{2} \d{2}:\d{2}:\d{2} =Sukses$/m)
+  assert.match(text, /^X\.0811 Rp6\.000 @\d{2}\/\d{2} \d{2}:\d{2}:\d{2} =Gagal$/m)
+  assert.doesNotMatch(text, /Trx:|Omzet:|Modal:|Komisi/)
 })

@@ -55,7 +55,7 @@ test('TIKET tampilkan metode (format tepat) + tiket pending', async () => {
         '•  SEABANK 901576680898\n' +
         'A/n Sholichul Hadi\n' +
         '\n' +
-        'Buat tiket: TIKET.NOMINAL.BANK'
+        'Buat tiket: TIKET.<jmlh>.<bank>'
     )
 
     db.raw
@@ -67,7 +67,7 @@ test('TIKET tampilkan metode (format tepat) + tiket pending', async () => {
     const t2 = await run(uplinkCtx(), 'tiket', [])
     assert.match(t2, /Deposit menunggu pembayaran:\n•  BCA777 10\.355/)
     assert.match(t2, /BATAL\.TIKET/)
-    assert.match(t2, /Buat tiket: TIKET\.NOMINAL\.BANK/)
+    assert.match(t2, /Buat tiket: TIKET\.<jmlh>\.<bank>/)
   } finally {
     ics.bot.depositBankMethods = prev
   }
@@ -75,30 +75,29 @@ test('TIKET tampilkan metode (format tepat) + tiket pending', async () => {
 
 test('FORMAT 2/3/1/4 memakai nama command baru', async () => {
   const f2 = await run(uplinkCtx(), 'format2')
-  assert.match(f2, /• Metode Deposit : TIKET\n/)
-  assert.match(f2, /• Buat Tiket : TIKET\.NOMINAL\.METODE/)
-  assert.match(f2, /• Batalkan Deposit : BATAL\.TIKET/)
+  assert.match(f2, /^Tiket Deposit: TIKET\.<jmlh>\.<bank>$/m)
+  assert.match(f2, /^Batal Tiket: BATAL\.TIKET$/m)
+  assert.match(f2, /^Daftar Downline: DAFTAR\.<nama>\.<alamat>\.<nohp>\.<pin>$/m)
 
   const f3 = await run(uplinkCtx(), 'format3')
-  assert.match(f3, /• Ubah Markup : MP\.KODEPRODUK\.MARKUP\.PIN/)
-  assert.match(f3, /• Nonaktifkan : NA\.KODERESELLER\.PIN/)
-  assert.match(f3, /• Reset PIN : GPN\.KODERESELLER\.PINBARU\.PIN/)
+  assert.match(f3, /^Ubah Markup: MARKUP\.<kodeRS>\.<markup>\.<pin>$/m)
+  assert.match(f3, /^List Downline: LDL$/m)
+  assert.match(f3, /^Batal Transfer: BATALTRANS\.<kodeRS>\.<jmlh>\.<pin>$/m)
 
   const f1 = await run(uplinkCtx(), 'format1')
-  assert.match(f1, /• Beli : KODE\.TUJUAN\.PIN/)
-  assert.match(f1, /Laporan Hari Ini : LAP\n/)
-  assert.match(f1, /Laporan Tanggal : LAP\.TGL\n/)
-  assert.match(f1, /Laporan Tanggal Bulan Tahun : LAP\.TGL\.BULAN\.TAHUN/)
-  assert.match(f1, /\(Bisa tanpa PIN, spasi, bolak-balik & multi nomor\)/)
+  assert.match(f1, /^Transaksi: <produk>\.<nomor>\.<pin>$/m)
+  assert.match(f1, /^Komplain: K\.<pesan>$/m)
+  assert.match(f1, /^lanjut FORMAT2$/m)
 
   const f4 = await run(uplinkCtx(), 'format4')
-  assert.match(f4, /TUKAR\.NOMINAL\.PIN/)
+  assert.match(f4, /^Lap Trx Terakhir: LAP$/m)
+  assert.match(f4, /^Tukar Komisi: TUKAR\.<jmlh>\.<pin>$/m)
   assert.doesNotMatch(f4, /TARIK/)
 })
 
-test('TUKAR uplink tanpa nominal minta format TUKAR.NOMINAL.PIN', async () => {
+test('TUKAR uplink tanpa komisi membalas Komisi Anda 0', async () => {
   const t = await run(uplinkCtx(), 'tukar', [])
-  assert.match(t, /Gunakan format: TUKAR\.NOMINAL\.PIN/)
+  assert.match(t, /Komisi Anda 0/)
 })
 
 test('TUKAR downline memindahkan komisi ke saldo', async () => {
@@ -131,7 +130,8 @@ test('LAP.TGL.BULAN.TAHUN membaca tanggal penuh', async () => {
        VALUES ('LAPD', 'UPI', 0, 'X', '0811', 5000, 6000, 1000, '[]', '[]', 'settled', ?, ?, ?)`
     )
     .run(iso(Date.UTC(2026, 11, 15)), iso(Date.UTC(2026, 11, 15)), iso(Date.UTC(2026, 11, 15)))
-  const t = await run(uplinkCtx(), 'lap', ['15', '12', '2026'])
-  assert.match(t, /15\/12/)
-  assert.match(t, /Komisi: 1\.000/)
+  const t = await run(uplinkCtx(), 'lap', ['15-12-2026'])
+  assert.match(t, /^Tgl\. 15\/12\/26$/m)
+  assert.match(t, /^X\.0811 Rp6\.000 @15\/12 07:00:00 =Sukses$/m)
+  assert.doesNotMatch(t, /Komisi/)
 })

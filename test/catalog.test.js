@@ -108,26 +108,27 @@ test('single-flight: 5 panggilan paralel saat cache basi hanya memicu 1 request 
   db.close()
 })
 
-test('produk hilang dari ICS ditandai removed tanpa menghapus markup sesi', async () => {
+test('produk hilang dari ICS ditandai removed tanpa menghapus markup produk agen', async () => {
   const db = openDb(join(dir, 'sessions', 'shop3.sqlite'))
-  db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
+  const root = db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
+  const child = db.createAgen({ nama: 'Mitra', kota: '', nohp: '628112', seniorId: root.id, markup: 0, pin: '1234' })
   resetCatalogCache()
   tick()
   ready = [prod('P1', 1000), prod('P2', 2000)]
   empty = []
   await syncCatalog()
   db.upsertProdukIcs({ code: 'P1', name: 'P1', price: 1000, type: 'XDA', status: 'available', stock: 5 })
-  db.setProdukMarkup('P1', 350)
+  db.setAgenMarkup(child.id, 'P1', 350)
   await ensureFreshCatalog(db, { ttlMs: 0, now, syncMirrors: true })
 
   tick()
   ready = [prod('P1', 1100, { stok: 4 })]
   const stats = await syncCatalog()
   assert.equal(stats.removed, 1)
-  const p1 = db.effectivePrice(1, 'P1')
-  assert.equal(p1.markup, 350, 'markup P1 tetap terjaga')
-  assert.equal(p1.hargaEfektif, 1450)
-  assert.equal(db.effectivePrice(1, 'P2').status_supplier, 'removed')
+  const p1 = db.effectivePrice(child.id, 'P1')
+  assert.equal(p1.markupTotal, 350, 'markup P1 tetap terjaga')
+  assert.equal(p1.hargaEfektif, 1100 + 350)
+  assert.equal(db.effectivePrice(child.id, 'P2').status_supplier, 'removed')
   db.close()
 })
 
@@ -188,11 +189,12 @@ test('cron menarik katalog sekali untuk semua sesi', async () => {
   assert.match(logs.at(-1).msg, /\[cron-sync\] katalog global: 1 produk/)
 })
 
-test('ttlMs 0 memaksa sync; CND tidak disimpan; markup sesi tetap; mirror sesi ikut', async () => {
+test('ttlMs 0 memaksa sync; CND tidak disimpan; markup produk agen tetap; mirror sesi ikut', async () => {
   const db = openDb(join(dir, 'sessions', 'shop6.sqlite'))
-  db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
+  const root = db.createAgen({ nama: 'Admin', kota: '', nohp: '628111', seniorId: null, markup: 0, pin: '1234' })
+  const child = db.createAgen({ nama: 'Mitra', kota: '', nohp: '628112', seniorId: root.id, markup: 0, pin: '1234' })
   db.upsertProdukIcs({ code: 'P1', name: 'P1', price: 1000, type: 'XDA', status: 'available', stock: 5 })
-  db.setProdukMarkup('P1', 250)
+  db.setAgenMarkup(child.id, 'P1', 250)
   resetCatalogCache()
   tick()
   ready = [prod('P1', 1000), prod('P2', 2000, { stok: 7 }), prod('CNDNEW', 500)]
@@ -201,19 +203,20 @@ test('ttlMs 0 memaksa sync; CND tidak disimpan; markup sesi tetap; mirror sesi i
   const r = await ensureFreshCatalog(db, { ttlMs: 0, now })
   assert.equal(r.synced, true)
   assert.equal(r.total, 2, 'CND tidak disimpan')
-  const p1 = db.effectivePrice(1, 'P1')
-  assert.equal(p1.markup, 250)
+  const p1 = db.effectivePrice(child.id, 'P1')
+  assert.equal(p1.markupTotal, 250)
   assert.equal(p1.hargaEfektif, 1250)
-  assert.equal(db.effectivePrice(1, 'P2').stok, 7)
+  assert.equal(db.effectivePrice(child.id, 'P2').stok, 7)
   assert.equal(db.raw.prepare(`SELECT 1 FROM katalog_db.katalog WHERE kode = 'CNDNEW'`).get(), undefined)
 
-  // mirror: baris produk sesi (pemilik markup) ikut harga katalog terbaru
+  // mirror: baris produk sesi ikut harga katalog terbaru, markup tetap
   tick()
   ready = [prod('P1', 1500)]
   await ensureFreshCatalog(db, { ttlMs: 0, now })
   // mirror dijalankan lewat setImmediate supaya balasan user tidak tertahan
   await new Promise((r) => setImmediate(r))
   assert.equal(db.listProduk().find((p) => p.kode === 'P1').harga_modal, 1500)
+  assert.equal(db.effectivePrice(child.id, 'P1').hargaEfektif, 1750)
   db.close()
 })
 
