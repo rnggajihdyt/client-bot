@@ -36,12 +36,12 @@ export function buildAncestors(db, buyerAgenId, kode) {
   if (!db || !buyerAgenId) return []
   const chain = db.chain(buyerAgenId) // [buyer, ..., root]
   if (!chain.length) return []
-  const netMap = db.jaringanMarkupMap?.(chain.map((c) => c.id), kode) ?? new Map()
+  const maps = db.markupMaps?.(chain.map((c) => c.id), kode) ?? { mp: new Map(), mp2: new Map() }
   const out = []
   for (let i = 1; i < chain.length; i++) {
     const earner = chain[i]
     const child = chain[i - 1]
-    const markup = netMap.has(earner.id) ? netMap.get(earner.id) : Math.max(0, Number(child.markup) || 0)
+    const markup = db.edgeMarkupFor(earner, child, maps)
     out.push({
       kode: earner.kode,
       markup,

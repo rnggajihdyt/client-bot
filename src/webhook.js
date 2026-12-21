@@ -15,7 +15,7 @@ import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } fr
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
 import { confirmDeposit, reconcileDeposits } from './icsuser/deposit.js'
-import { teksLapics, lastMonthRange } from './icsuser/report.js'
+import { teksLappusat, lastMonthRange } from './icsuser/report.js'
 
 // One random token per session, minted on first use and stable afterwards.
 export function webhookToken(db) {
@@ -209,10 +209,10 @@ export function notifyDeposit(logger, db, r) {
     const text = ok
       ? a
         ? `Deposit ${t.refid} masuk ${formatRupiah(r.credit)} dari mitra ${a.kode} ${a.nama} (layer ${layer}). Saldo bot mitra bertambah.`
-        : `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo ICS Anda bertambah (layer 0).`
+        : `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo Anda bertambah (layer 0).`
       : a
         ? `Deposit ${t.refid} GAGAL. Mitra: ${a.kode} ${a.nama} ${displayNohp(a.nohp)} (layer ${layer}).`
-        : `Deposit ${t.refid} gagal. Saldo ICS Anda (layer 0).`
+        : `Deposit ${t.refid} gagal (layer 0).`
     client.message.send(toJid(u.wa_nohp), text).catch(() => {})
   }
 }
@@ -455,8 +455,8 @@ export async function pollBotPusat(logger) {
     })
     for (const r of depDone) notifyDeposit(logger, db, r)
 
-    // 6) LAPICS otomatis tgl 1 00:00 WIB (bulan lalu). Guard setting agar sekali.
-    maybeSendMonthlyLapics(logger, db)
+    // 6) LAPPUSAT otomatis tgl 1 00:00 WIB (bulan lalu). Guard setting agar sekali.
+    maybeSendMonthlyLappusat(logger, db)
   } catch (err) {
     logger.warn({ err: err?.message }, 'bot pusat poll error')
   } finally {
@@ -492,24 +492,24 @@ async function expireTicketsIn(logger, sessionId) {
 
 export const POLL_INTERVAL_MS = 15_000
 
-// Kirim LAPICS bulan lalu ke chat owner tgl 1 pukul 00:00 WIB (sekali/bulan).
-function maybeSendMonthlyLapics(logger, db) {
+// Kirim LAPPUSAT bulan lalu ke chat owner tgl 1 pukul 00:00 WIB (sekali/bulan).
+function maybeSendMonthlyLappusat(logger, db) {
   const now = new Date()
   const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000)
   const tgl1 = wib.getUTCDate() === 1
   const jam0 = wib.getUTCHours() === 0
   if (!tgl1 || !jam0) return
   const label = `${now.getUTCFullYear()}-${String(now.getUTCMonth()).padStart(2, '0')}`
-  if (db.getSetting('lapics_last') === label) return
+  if (db.getSetting('lappusat_last') === label) return
   const range = lastMonthRange(now)
-  const text = teksLapics(db, range)
+  const text = teksLappusat(db, range)
   const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
   if (client) {
     for (const o of config.owners) {
       client.message.send(toJid(o), text).catch(() => {})
     }
   }
-  db.setSetting('lapics_last', label)
+  db.setSetting('lappusat_last', label)
 }
 
 export function startPoller(logger, sessions, everyMs = POLL_INTERVAL_MS) {

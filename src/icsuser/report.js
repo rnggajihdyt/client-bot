@@ -66,13 +66,13 @@ function downlineLine(db, d) {
   return `• ${kode} ${a?.nama ? `(${a.nama})` : ''}: trx ${d.trx} (sukses ${d.sukses}), omzet ${formatRupiah(d.omzet)}, modal ${formatRupiah(d.modal)}, markup ${formatRupiah(d.markup)}`
 }
 
-export function teksLapics(db, { from, to, label }) {
+export function teksLappusat(db, { from, to, label }) {
   const r = rekapBot(db, { from, to })
-  const head = `*LAPICS ${label}*\n`
+  const head = `*Laporan Bot ${label}*\n`
   if (!r.perUplink.length) return head + 'Belum ada transaksi di rentang ini.'
   const uplink = r.perUplink.map(akunLine).join('\n')
   const lines = r.perDownline.map((d) => downlineLine(db, d)).join('\n')
-  return head + `\n*Per akun ICS*\n${uplink}\n\n*Per downline*\n${lines || '—'}`
+  return head + `\n*Per akun*\n${uplink}\n\n*Per downline*\n${lines || '—'}`
 }
 
 // Rentang bulan sebelumnya (UTC) untuk laporan otomatis tanggal 1.

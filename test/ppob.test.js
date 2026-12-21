@@ -65,18 +65,25 @@ test('effectivePrice: general markup fallback (+ markup reseller level 1 masuk p
   assert.equal(db.effectivePrice(doni.id, 'NOTHING'), undefined)
 })
 
-test('effectivePrice: per-product markup overrides general', () => {
+test('effectivePrice: MP > MP2 > markup umum, root/produk.markup diabaikan', () => {
   db.updateAgen(root.id, { markup: 300 })
-  assert.equal(db.effectivePrice(r1.id, 'PULSA10').hargaEfektif, 9500 + 300 + 1000)
+  db.setProdukMarkup('PULSA10', 2000)
+  assert.equal(db.effectivePrice(r1.id, 'PULSA10').hargaEfektif, 9500 + 1000)
 
+  // MP2 di root menimpa markup umum downline langsung
   seedKatalog('DATA5', 15000)
-  db.upsertProdukIcs({ code: 'DATA5', name: 'Data 5', price: 15000, type: 'XDA', status: 'available', stock: 10 })
-  db.setProdukMarkup('DATA5', 2000)
-  const d = db.effectivePrice(r1.id, 'DATA5')
-  assert.equal(d.baseAdminMarkup, 2000) // override, not general 300
-  assert.equal(d.adminMarkup, 2000 + 1000) // MKP produk 2000 + markup r1 1000
-  assert.equal(d.networkMarkup, 0)
-  assert.equal(d.hargaEfektif, 15000 + 2000 + 1000)
+  db.setJaringanMarkup(root.id, 'DATA5', 700)
+  assert.equal(db.effectivePrice(r1.id, 'DATA5').hargaEfektif, 15000 + 700)
+  // MP di r1 menang atas MP2 root, dan ikut menambah harga doni
+  db.setAgenMarkup(r1.id, 'DATA5', 2000)
+  assert.equal(db.effectivePrice(r1.id, 'DATA5').hargaEfektif, 15000 + 2000)
+  // edge r1->doni: MP doni tidak ada, MP2 r1 tidak ada, fallback markup umum doni 500
+  assert.equal(db.effectivePrice(doni.id, 'DATA5').hargaEfektif, 15000 + 2000 + 500)
+  db.setJaringanMarkup(r1.id, 'DATA5', 300)
+  assert.equal(db.effectivePrice(doni.id, 'DATA5').hargaEfektif, 15000 + 2000 + 300)
+  db.clearAgenMarkup(r1.id, 'DATA5')
+  db.clearJaringanMarkup(r1.id, 'DATA5')
+  db.clearJaringanMarkup(root.id, 'DATA5')
   db.updateAgen(root.id, { markup: 0 })
 })
 
@@ -237,7 +244,7 @@ test('money formatting', () => {
 
 test('ppob parser', () => {
   assert.deepEqual(parsePpob('BELI.PULSA10.0812.1234'), { cmd: 'beli', args: ['PULSA10', '0812', '1234'] })
-  assert.deepEqual(parsePpob('DAFTAR Ani Bandung 628123 500 1234'), { cmd: 'daftar', args: ['Ani', 'Bandung', '628123', '500', '1234'] })
+  assert.deepEqual(parsePpob('DAFTAR.Ani.Bandung.628123.1234'), { cmd: 'daftar', args: ['Ani', 'Bandung', '628123', '1234'] })
   assert.equal(parsePpob(''), null)
 })
 

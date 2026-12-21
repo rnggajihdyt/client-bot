@@ -59,7 +59,7 @@ test('router: teks persis per peran', () => {
   const cases = [
     ['uplink', { proceed: true }],
     ['downline', { proceed: true }],
-    ['uplink-inactive', { proceed: false, reply: 'Hubungi owner ICS' }],
+    ['uplink-inactive', { proceed: false, reply: 'Hubungi owner' }],
     ['downline-inactive', { proceed: false, reply: 'Status mitra anda sedang nonaktif' }],
     ['foreign', { proceed: false, reply: 'Anda bukan mitra kami' }],
   ]
@@ -76,9 +76,9 @@ test('router: teks persis per peran', () => {
   assert.match(tenant.reply, /0819999/)
 })
 
-test('notify: label ICS disaring untuk downline, lolos untuk uplink', () => {
+test('notify: label ICS disaring untuk semua peran', () => {
   const text = 'Saldo ICS Store Anda kurang. Hubungi ICS.'
-  assert.match(pusatReplyText({ kind: 'uplink' }, text), /ICS/)
+  assert.doesNotMatch(pusatReplyText({ kind: 'uplink' }, text), /ICS/)
   assert.doesNotMatch(pusatReplyText({ kind: 'downline' }, text), /ICS/)
   assert.doesNotMatch(pusatReplyText({ kind: 'foreign' }, text), /ICS/)
 })

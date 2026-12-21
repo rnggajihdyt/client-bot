@@ -121,13 +121,6 @@ function maskNohp(nohp) {
   return `${d.slice(0, 4)}****${d.slice(-3)}`
 }
 
-function ownersList() {
-  return (process.env.OWNERS ?? '')
-    .split(',')
-    .map((s) => normalizeNohp(s))
-    .filter(Boolean)
-}
-
 // GET /oauth/callback?code=...&state=...
 // Tukar code, lalu buka sesi OTP. Akun BELUM dibuat; baru setelah OTP + PIN.
 export async function handleCallback(db, { code, state, clientSecret }) {
@@ -146,13 +139,6 @@ export async function handleCallback(db, { code, state, clientSecret }) {
   const nohp = normalizeNohp(data?.phone)
   if (!icsUserId || !nohp) {
     return { ok: false, status: 502, error: 'ICS SSO: data identitas tidak lengkap' }
-  }
-
-  // Nomor owner pusat (OWNERS) tidak boleh diikat sebagai uplink: ia penerima
-  // kas, bukan pengguna yang menarik profit. Owner tetap lolos sebagai super
-  // admin di handler (dicek sebelum resolvePusatIdentity).
-  if (ownersList().includes(nohp)) {
-    return { ok: false, status: 409, error: 'nomor owner tidak bisa diikat sebagai uplink' }
   }
 
   // Kode verify lama tidak mengirim kodereseller; fallback baca JWT (payload

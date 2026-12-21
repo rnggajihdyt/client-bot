@@ -56,7 +56,7 @@ export async function requestWithdraw(db, { icsUserId, nominal, convert, now = (
     await convert({ refid: idTarik, amount: net })
   } catch (err) {
     db.raw.prepare(`DELETE FROM tarik_hold WHERE id_tarik = ? AND status = 'pending'`).run(idTarik)
-    return { ok: false, error: `Gagal menukar ke saldo ICS: ${err.message}` }
+    return { ok: false, error: `Gagal menukar komisi: ${err.message}` }
   }
 
   db.tx(() => {

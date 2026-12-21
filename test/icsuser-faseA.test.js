@@ -123,7 +123,7 @@ test('checkPin: verify scrypt', async () => {
   assert.equal(checkPin(user, '9999'), false)
 })
 
-test('oauth: nomor owner (OWNERS) ditolak sebagai uplink', async () => {
+test('oauth: nomor owner (OWNERS) boleh diikat sebagai uplink', async () => {
   const db = openIcsDb(DB)
   // Stub exchangeCode's fetch: verify mengembalikan identitas nomor owner.
   const origFetch = globalThis.fetch
@@ -147,9 +147,9 @@ test('oauth: nomor owner (OWNERS) ditolak sebagai uplink', async () => {
   try {
     const state = db.createState()
     const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
-    assert.equal(out.ok, false)
-    assert.equal(out.status, 409)
-    assert.match(out.error, /owner/)
+    assert.equal(out.ok, true)
+    assert.ok(out.sid)
+    assert.equal(out.nohp, '085642927473')
   } finally {
     globalThis.fetch = origFetch
     if (prevOwners === undefined) delete process.env.OWNERS

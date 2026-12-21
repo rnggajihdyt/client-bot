@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS deposit_ticket (
   base_amount INTEGER NOT NULL,
   transfer_amount INTEGER NOT NULL,
   method TEXT NOT NULL DEFAULT '',
+  bank_name TEXT NOT NULL DEFAULT '',
+  account_no TEXT NOT NULL DEFAULT '',
+  account_name TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
@@ -118,6 +121,15 @@ const ensured = new WeakSet()
 export function ensureBotSchema(db) {
   if (ensured.has(db) || !db?.raw) return
   db.raw.exec(SCHEMA)
+  // Migrasi ringan DB lama: kolom rekening tiket deposit.
+  try {
+    const cols = new Set(db.raw.prepare(`PRAGMA table_info(deposit_ticket)`).all().map((r) => r.name))
+    for (const c of ['bank_name', 'account_no', 'account_name']) {
+      if (!cols.has(c)) db.raw.exec(`ALTER TABLE deposit_ticket ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`)
+    }
+  } catch {
+    // biarkan; tabel dibuat di atas
+  }
   ensured.add(db)
 }
 

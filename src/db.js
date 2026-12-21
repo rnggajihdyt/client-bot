@@ -48,6 +48,27 @@ CREATE TABLE IF NOT EXISTS agen_jaringan_markup (
   PRIMARY KEY (agen_id, kode)
 );
 
+-- MP: markup produk untuk satu downline (target child). Prioritas MP > MP2 > umum.
+CREATE TABLE IF NOT EXISTS agen_markup_produk (
+  agen_id INTEGER NOT NULL REFERENCES agen(id),
+  kode TEXT NOT NULL,
+  markup INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (agen_id, kode)
+);
+
+CREATE TABLE IF NOT EXISTS agen_transfer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pengirim_id INTEGER NOT NULL REFERENCES agen(id),
+  penerima_id INTEGER NOT NULL REFERENCES agen(id),
+  nominal INTEGER NOT NULL,
+  keterangan TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'aktif',
+  created_at TEXT NOT NULL,
+  batal_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_agen_transfer_cari ON agen_transfer(pengirim_id, penerima_id, nominal, status);
+
 CREATE TABLE IF NOT EXISTS produk (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kode TEXT UNIQUE NOT NULL,
@@ -345,29 +366,60 @@ export function openDb(path) {
 
   db.root = () => raw.prepare(`SELECT * FROM agen WHERE senior_id IS NULL ORDER BY id LIMIT 1`).get()
 
-  // Total markup of the mitra (root excluded), per-product override first.
-  db.markupTotal = (agenId) => {
-    const nodes = db.chain(agenId)
-    if (!nodes.length) return 0
-    return nodes.slice(0, -1).reduce((s, a) => s + a.markup, 0)
+  // Peta MP (per target child) + MP2 (per penyetel/parent) untuk satu produk.
+  db.markupMaps = (agenIds, kode) => {
+    const ids = (agenIds ?? []).filter((x) => Number.isInteger(x))
+    const mp = new Map()
+    const mp2 = new Map()
+    if (!ids.length || !kode) return { mp, mp2 }
+    const ph = ids.map(() => '?').join(',')
+    const k = String(kode)
+    for (const r of raw
+      .prepare(`SELECT agen_id, markup FROM agen_markup_produk WHERE UPPER(kode) = UPPER(?) AND agen_id IN (${ph})`)
+      .all(k, ...ids)) {
+      mp.set(r.agen_id, Number(r.markup) || 0)
+    }
+    for (const r of raw
+      .prepare(`SELECT agen_id, markup FROM agen_jaringan_markup WHERE UPPER(kode) = UPPER(?) AND agen_id IN (${ph})`)
+      .all(k, ...ids)) {
+      mp2.set(r.agen_id, Number(r.markup) || 0)
+    }
+    return { mp, mp2 }
   }
 
-  function edgeMarkup(child, parent, netMap) {
-    if (parent && netMap && netMap.has(parent.id)) return netMap.get(parent.id)
+  // Satu edge parent->child: MP child > MP2 parent > markup umum child.
+  db.edgeMarkupFor = (parent, child, maps) => {
+    if (!child) return 0
+    if (maps?.mp?.has?.(child.id)) return Math.max(0, Number(maps.mp.get(child.id)) || 0)
+    if (parent && maps?.mp2?.has?.(parent.id)) return Math.max(0, Number(maps.mp2.get(parent.id)) || 0)
     return Math.max(0, Number(child?.markup) || 0)
   }
 
-  function priceWithNodes(p, nodes, netMap = new Map()) {
+  // Total markup of the mitra (root excluded), memakai prioritas baru.
+  db.markupTotal = (agenId) => {
+    const nodes = db.chain(agenId)
+    if (nodes.length < 2) return 0
+    let s = 0
+    for (let i = 0; i + 1 < nodes.length; i++) s += Math.max(0, Number(nodes[i].markup) || 0)
+    return s
+  }
+
+  function priceWithNodes(p, nodes, maps) {
+    // Kompatibilitas: Map lama (MP2) diperlakukan sebagai peta MP2.
+    const m = maps?.mp instanceof Map ? maps : { mp: new Map(), mp2: maps instanceof Map ? maps : new Map() }
     const root = nodes[nodes.length - 1]
-    const baseAdminMarkup = p.markup != null ? p.markup : root ? root.markup : 0
-    // Markup on Admin's direct child (A in [C, B, A, Admin]) was set by Admin
-    // via DAFTAR/MP, so it belongs to Admin's profit — never commission.
-    const directChild = root && root.senior_id == null && nodes.length >= 2 ? nodes[nodes.length - 2] : null
-    const resellerMarkup = directChild ? edgeMarkup(directChild, root, netMap) : 0
-    const adminMarkup = baseAdminMarkup + resellerMarkup
-    let chainMarkup = 0
-    for (let i = 0; i + 1 < nodes.length; i++) chainMarkup += edgeMarkup(nodes[i], nodes[i + 1], netMap)
-    const markupTotal = baseAdminMarkup + chainMarkup
+    let markupTotal = 0
+    let adminMarkup = 0
+    for (let i = 0; i + 1 < nodes.length; i++) {
+      const child = nodes[i]
+      const parent = nodes[i + 1]
+      const edge = db.edgeMarkupFor(parent, child, m)
+      markupTotal += edge
+      // Edge ke root/admin = profit admin (root tidak punya senior).
+      if (root && root.senior_id == null && parent.id === root.id) adminMarkup += edge
+    }
+    const baseAdminMarkup = 0
+    const resellerMarkup = adminMarkup
     const networkMarkup = markupTotal - adminMarkup
     return {
       ...p,
@@ -381,7 +433,7 @@ export function openDb(path) {
   }
 
   // Dipakai juga oleh LPRDK (baris katalog mentah + markup sesi).
-  db.priceWithNodes = (p, nodes, netMap) => priceWithNodes(p, nodes, netMap)
+  db.priceWithNodes = (p, nodes, maps) => priceWithNodes(p, nodes, maps)
 
   // Katalog global hidup di file terpisah yang bisa tertutup (openDb lain).
   // Dibuka ulang di sini supaya baca harga tidak pernah kena "no such table".
@@ -406,13 +458,12 @@ export function openDb(path) {
     withKatalog(() => {
       const p = raw.prepare(`SELECT * FROM katalog WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
       if (!p) return undefined
-      const mk = raw.prepare(`SELECT markup FROM produk WHERE UPPER(kode) = UPPER(?)`).get(kodeProduk)
       const nodes = db.chain(agenId)
-      const netMap = db.jaringanMarkupMap(nodes.map((n) => n.id), kodeProduk)
+      const maps = db.markupMaps(nodes.map((n) => n.id), kodeProduk)
       return priceWithNodes(
-        { ...p, id: null, markup: mk?.markup ?? null, aktif: p.status_supplier === 'available' ? 1 : 0 },
+        { ...p, id: null, aktif: p.status_supplier === 'available' ? 1 : 0 },
         nodes,
-        netMap
+        maps
       )
     })
 
@@ -438,18 +489,12 @@ export function openDb(path) {
     }
     if (!rows.length) return []
     const nodes = db.chain(agenId)
-    const markups = new Map(
-      raw
-        .prepare(`SELECT kode, markup FROM produk WHERE markup IS NOT NULL`)
-        .all()
-        .map((r) => [String(r.kode).toUpperCase(), r.markup])
-    )
     return rows.map((p) => {
-      const netMap = db.jaringanMarkupMap(nodes.map((n) => n.id), p.kode)
+      const maps = db.markupMaps(nodes.map((n) => n.id), p.kode)
       return priceWithNodes(
-        { ...p, id: null, markup: markups.get(String(p.kode).toUpperCase()) ?? null, aktif: p.status_supplier === 'available' ? 1 : 0 },
+        { ...p, id: null, aktif: p.status_supplier === 'available' ? 1 : 0 },
         nodes,
-        netMap
+        maps
       )
     })
   })
@@ -651,6 +696,26 @@ export function openDb(path) {
   db.mutasiOf = (agenId, limit = 20) =>
     raw.prepare(`SELECT * FROM mutasi WHERE agen_id = ? ORDER BY id DESC LIMIT ?`).all(agenId, limit)
 
+  db.listMutasi = ({ agenId, from = '', to = '', types = null, limit = 1000 } = {}) => {
+    const where = ['agen_id = ?']
+    const params = [agenId]
+    if (from) {
+      where.push('created_at >= ?')
+      params.push(from)
+    }
+    if (to) {
+      where.push('created_at < ?')
+      params.push(to)
+    }
+    if (types?.length) {
+      where.push(`tipe IN (${types.map(() => '?').join(',')})`)
+      params.push(...types)
+    }
+    return raw
+      .prepare(`SELECT * FROM mutasi WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`)
+      .all(...params, limit)
+  }
+
   // ---- agen mutations ----
   const ALLOWED_FIELDS = ['nama', 'kota', 'markup', 'aktif', 'pin_hash']
 
@@ -698,6 +763,122 @@ export function openDb(path) {
         .all(String(kode), ...ids)
         .map((r) => [r.agen_id, Number(r.markup) || 0])
     )
+  }
+
+  // MP: markup produk untuk satu downline (target child). 0 = hapus.
+  db.setAgenMarkup = (agenId, kode, markup) => {
+    const k = String(kode).toUpperCase()
+    if (!(Number(markup) > 0)) return db.clearAgenMarkup(agenId, k)
+    return raw
+      .prepare(
+        `INSERT INTO agen_markup_produk (agen_id, kode, markup, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(agen_id, kode) DO UPDATE SET markup = excluded.markup, updated_at = excluded.updated_at`
+      )
+      .run(agenId, k, Number(markup), new Date().toISOString())
+  }
+
+  db.clearAgenMarkup = (agenId, kode) =>
+    raw
+      .prepare(`DELETE FROM agen_markup_produk WHERE agen_id = ? AND UPPER(kode) = UPPER(?)`)
+      .run(agenId, String(kode)).changes
+
+  db.getAgenMarkup = (agenId, kode) =>
+    raw
+      .prepare(`SELECT markup FROM agen_markup_produk WHERE agen_id = ? AND UPPER(kode) = UPPER(?)`)
+      .get(agenId, String(kode))?.markup
+
+  db.listAgenMarkup = (agenId) =>
+    raw.prepare(`SELECT kode, markup FROM agen_markup_produk WHERE agen_id = ? ORDER BY kode`).all(agenId)
+
+  // ---- transfer saldo & koreksi manual (atomik, saldo tak boleh negatif) ----
+  db.transferSaldo = ({ pengirimId, penerimaId, nominal, keterangan = '' }) => {
+    const n = Number(nominal)
+    return db.tx(() => {
+      const s = db.findAgenById(pengirimId)
+      const r = db.findAgenById(penerimaId)
+      if (!s || !r) return { ok: false, error: 'Agen tidak ditemukan' }
+      if (r.senior_id !== s.id) return { ok: false, error: 'Bukan downline langsung Anda' }
+      if (!Number.isInteger(n) || n <= 0) return { ok: false, error: 'Nominal harus bilangan bulat > 0' }
+      // Saldo tersedia memperhitungkan hold aktif.
+      const hold = activeHoldOf(s.id)
+      if (s.saldo - hold < n) return { ok: false, error: 'Saldo tidak cukup' }
+      const ket = String(keterangan ?? '').trim()
+      const saldoS = s.saldo - n
+      const saldoR = r.saldo + n
+      db.addSaldo(s.id, -n)
+      db.addSaldo(r.id, n)
+      db.addMutasi(s.id, 'transfer_keluar', n, saldoS, `Transfer ke ${r.kode}${ket ? ` (${ket})` : ''}`)
+      db.addMutasi(r.id, 'transfer_masuk', n, saldoR, `Transfer dari ${s.kode}${ket ? ` (${ket})` : ''}`)
+      const info = raw
+        .prepare(
+          `INSERT INTO agen_transfer (pengirim_id, penerima_id, nominal, keterangan, status, created_at)
+           VALUES (?, ?, ?, ?, 'aktif', ?)`
+        )
+        .run(s.id, r.id, n, ket, new Date().toISOString())
+      return { ok: true, id: info.lastInsertRowid, saldoPengirim: saldoS, saldoPenerima: saldoR, target: r }
+    })
+  }
+
+  db.cancelTransfer = ({ pengirimId, penerimaId, nominal }) => {
+    const n = Number(nominal)
+    return db.tx(() => {
+      if (!Number.isInteger(n) || n <= 0) return { ok: false, error: 'Nominal harus bilangan bulat > 0' }
+      const tr = raw
+        .prepare(
+          `SELECT * FROM agen_transfer
+            WHERE pengirim_id = ? AND penerima_id = ? AND nominal = ? AND status = 'aktif'
+            ORDER BY id DESC LIMIT 1`
+        )
+        .get(pengirimId, penerimaId, n)
+      if (!tr) return { ok: false, error: 'Transfer tidak ditemukan' }
+      const s = db.findAgenById(pengirimId)
+      const r = db.findAgenById(penerimaId)
+      if (!s || !r) return { ok: false, error: 'Agen tidak ditemukan' }
+      if (r.saldo < n) {
+        return { ok: false, error: `Saldo ${r.kode} tidak cukup (saldo ${r.saldo})` }
+      }
+      const now = new Date().toISOString()
+      raw.prepare(`UPDATE agen_transfer SET status = 'batal', batal_at = ? WHERE id = ?`).run(now, tr.id)
+      const saldoR = r.saldo - n
+      const saldoS = s.saldo + n
+      db.addSaldo(r.id, -n)
+      db.addSaldo(s.id, n)
+      db.addMutasi(r.id, 'transfer_keluar', n, saldoR, `Batal transfer dari ${s.kode}`)
+      db.addMutasi(s.id, 'transfer_masuk', n, saldoS, `Batal transfer ke ${r.kode}`)
+      return { ok: true, saldoPengirim: saldoS, saldoPenerima: saldoR, target: r }
+    })
+  }
+
+  db.manualSaldo = ({ targetId, nominal, arah, adminKode }) => {
+    const n = Number(nominal)
+    return db.tx(() => {
+      const t = db.findAgenById(targetId)
+      if (!t) return { ok: false, error: 'Agen tidak ditemukan' }
+      if (!Number.isInteger(n) || n <= 0) return { ok: false, error: 'Nominal harus bilangan bulat > 0' }
+      const tambah = arah === 'tambah'
+      if (!tambah && t.saldo < n) return { ok: false, error: `Saldo tidak cukup (saldo ${t.saldo})` }
+      const saldoAkhir = tambah ? t.saldo + n : t.saldo - n
+      db.addSaldo(t.id, tambah ? n : -n)
+      db.addMutasi(
+        t.id,
+        tambah ? 'topup_manual' : 'kurang_saldo_manual',
+        n,
+        saldoAkhir,
+        `${tambah ? 'TOPUP' : 'KSAL'} ${t.kode} oleh ${adminKode || 'admin'}`
+      )
+      return { ok: true, saldoAkhir, target: t }
+    })
+  }
+
+  function activeHoldOf(agenId) {
+    try {
+      return raw
+        .prepare(`SELECT COALESCE(SUM(nominal), 0) AS s FROM saldo_hold WHERE agen_id = ? AND status IN ('held','in_flight')`)
+        .get(agenId).s
+    } catch {
+      return 0
+    }
   }
 
   db.setSaldoKomisi = (id, saldo, komisi) =>

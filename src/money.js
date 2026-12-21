@@ -5,6 +5,8 @@ export function formatRupiah(n) {
 }
 
 export function parseNumber(s) {
-  const d = String(s ?? '').replace(/[^\d]/g, '')
+  const raw = String(s ?? '').trim()
+  if (raw.startsWith('-')) return NaN
+  const d = raw.replace(/[^\d]/g, '')
   return d ? parseInt(d, 10) : NaN
 }

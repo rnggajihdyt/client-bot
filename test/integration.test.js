@@ -194,33 +194,31 @@ test('SAL format (admin tanpa komisi/TUKAR)', async () => {
   assert.match(r, /Saldo: 0 Limit: 0/)
   assert.doesNotMatch(r, /Laporan web|report/i)
   assert.match(r, /Ketik LAP utk lihat laporan profit/)
-  assert.match(await say('628111', 'TUKAR'), /tidak memakai sistem komisi/)
+  assert.match(await say('628111', 'TUKAR'), /Akun admin tidak berhak menukar komisi\./)
 })
 
-test('menu info tetap jalan', async () => {
+test('menu FORMAT1 tetap jalan', async () => {
   const r = await say('628111', 'format1')
-  assert.match(r, /FORMAT 1 \(TRANSAKSI & CEK SALDO\)/)
+  assert.match(r, /^Transaksi: <produk>\.<nomor>\.<pin>/)
+  assert.equal(r, await say('628111', 'format'))
 })
 
-test('info admin & super admin dapat section khusus', async () => {
-  // 628111 = admin session DAN super admin (OWNERS)
-  const r = await say('628111', 'format')
-  assert.match(r, /PANDUAN TRANSAKSI/)
-  assert.match(r, /KHUSUS ADMIN/)
-  assert.match(r, /APIKEY\.KEY/)
-  assert.match(r, /KHUSUS SUPER ADMIN/)
-  assert.match(r, /SESIBUAT\.ID\.NOMORADMIN/)
-
-  // dump semua format juga dapat section
-  const all = await say('628111', 'all')
-  assert.match(all, /KHUSUS ADMIN/)
-  assert.match(all, /LAPTRX\.ID/)
+test('FORMAT2-10 dan footer FORMAT8 sesuai role', async () => {
+  // 628111 = admin sesi DAN owner pusat (OWNERS)
+  assert.match(await say('628111', 'format2'), /Tiket Deposit: TIKET\.<jmlh>\nDeposit QRIS: QRIS\.<jmlh>/)
+  assert.match(await say('628111', 'format8'), /lanjut FORMAT9\nlanjut FORMAT10$/)
+  assert.match(await say('628111', 'format9'), /^Topup Saldo: TOPUP\.<kodeRS>\.<jmlh>\.<pin>/)
+  const f10 = await say('628111', 'format10')
+  assert.match(f10, /^Topup Saldo: TOPUP\.<kodeRS>\.<jmlh>\n/)
+  assert.match(f10, /SESIBUAT\.<id>\.<nomoradmin>\.<nomorwa>\.<label>/)
+  assert.match(f10, /Laporan Bot: LAPPUSAT\.<periode>/)
+  assert.doesNotMatch(f10, /ICS/)
 })
 
 test('info uplink/mitra tanpa section admin', async () => {
   // DAFTAR admin ? uplink RS0001 + welcome ke downline (butuh 628222 jadi mitra)
   sent.length = 0
-  await say('628111', 'DAFTAR.Ani.Bandung.628222.500.1234')
+  await say('628111', 'REG.Ani.Bandung.628222.500.1234')
   const ack = sent.find((s) => s.jid === '628111@s.whatsapp.net')
   assert.match(ack.text, /sebagai uplink Anda/)
   assert.match(ack.text, /RS0001/)
@@ -236,20 +234,15 @@ test('info uplink/mitra tanpa section admin', async () => {
   const ldl = await say('628111', 'LDL')
   assert.match(ldl, /RS0001 — Ani \(Bandung\) \| 08222 \|/)
 
-  // uplink biasa: tidak ada section admin/super admin
-  const up = await say('628222', 'all')
-  assert.match(up, /FORMAT 4/)
-  assert.doesNotMatch(up, /KHUSUS ADMIN/)
-  assert.doesNotMatch(up, /KHUSUS SUPER ADMIN/)
-  assert.doesNotMatch(up, /\*TRANSAKSI\*/)
-
-  // FORMAT = panduan + section role (mitra: tanpa section admin)
-  const fmt = await say('628222', 'format')
-  assert.match(fmt, /PANDUAN TRANSAKSI/)
-  assert.doesNotMatch(fmt, /\*TRANSAKSI\*/)
-  assert.doesNotMatch(fmt, /KHUSUS ADMIN/)
+  // mitra biasa: menu tanpa FORMAT9/10, FORMAT8 tanpa footer role
+  assert.match(await say('628222', 'format'), /^Transaksi: <produk>\.<nomor>\.<pin>/)
+  assert.match(await say('628222', 'format8'), /Hapus Markup Produk: DELMP3\.<produk>\.<pin>$/)
+  assert.equal(await say('628222', 'format9'), 'Khusus admin')
+  assert.equal(await say('628222', 'format10'), 'Khusus owner')
   // CEK/REK/BTL pindah ke FORMAT1
-  assert.match(await say('628222', 'format1'), /Cek Trx : CEK\[\.TUJUAN\]/)
+  assert.match(await say('628222', 'format1'), /Cek Status: CEK\.<nomor>/)
+  assert.doesNotMatch(await say('628222', 'format'), /KHUSUS ADMIN|FORMAT9|FORMAT10/)
+
   // INFO sudah tidak ada: dibalas saran format
   assert.match(await say('628222', 'info'), /^Format tdk dikenal\./)
 })
@@ -308,14 +301,14 @@ test('CH untuk downline: modal + markup', async () => {
 })
 
 test('MP ubah markup dan harga ikut berubah', async () => {
-  const r = await say('628111', 'MP.RS0001.1000.1234')
+  const r = await say('628111', 'MP.RS0001.PULSA10=1000.1234')
   assert.match(r, /1\.000/)
   const h = await say('628222', 'CH.PULSA10')
   assert.match(h, /10\.500/) // 9500 + 1000
 })
 
 test('MP ditolak untuk bukan downline', async () => {
-  const r = await say('628222', 'MP.ADM001.999.1234')
+  const r = await say('628222', 'MP.ADM001.PULSA10=999.1234')
   assert.equal(r, 'Bukan downline Anda')
 })
 
@@ -325,14 +318,14 @@ test('TUKAR dengan komisi 0', async () => {
 })
 
 test('nomor paralel jadi mitra yang sama', async () => {
-  const add = await say('628111', 'TNO.628333.1234')
+  const add = await say('628111', 'AWA.628333.1234')
   assert.match(add, /Nomor 08333 ditambahkan/)
   const r = await say('628333', 'SAL')
   assert.match(r, /ID Anda ADM001/)
 })
 
 test('PIN salah ditolak', async () => {
-  const r = await say('628111', 'MP.RS0001.1.9999')
+  const r = await say('628111', 'MP.RS0001.PULSA10=1.9999')
   assert.equal(r, 'PIN salah')
 })
 
@@ -341,17 +334,17 @@ test('nonaktif: SAL & info boleh dengan keterangan, sisanya diblokir', async () 
   const sal = await say('628222', 'SAL')
   assert.match(sal, /^Yth\. Kak Ani\nID Anda RS0001\n/)
   assert.match(sal, /Akun Anda sedang DINONAKTIFKAN/)
-  assert.match(await say('628222', 'format'), /PANDUAN TRANSAKSI/)
-  assert.match(await say('628222', 'all'), /FORMAT 4/)
+  assert.match(await say('628222', 'format'), /^Transaksi: <produk>\.<nomor>\.<pin>/)
+  assert.match(await say('628222', 'format4'), /Lap Trx Terakhir: LAP/)
   assert.equal(await say('628222', 'LDL'), 'Akun Anda nonaktif')
   assert.equal(await say('628222', 'CH.PULSA10'), 'Akun Anda nonaktif')
-  await say('628111', 'AKTIF.RS0001.1234') // pulihkan untuk test berikutnya
+  await say('628111', 'A.RS0001.1234') // pulihkan untuk test berikutnya
   assert.doesNotMatch(await say('628222', 'SAL'), /DINONAKTIFKAN/)
 })
 
 test('nonaktif A: B tetap transaksi, A dapat komisi, A tak bisa TUKAR', async () => {
   // A (RS0001 / 628222, markup 1000) mendaftarkan B
-  const r = await say('628222', 'DAFTAR.Budi.Solo.628444.500.1234')
+  const r = await say('628222', 'REG.Budi.Solo.628444.500.1234')
   assert.match(r, /RS0002/)
   assert.match(r, /RS0002/)
 
@@ -365,7 +358,7 @@ test('nonaktif A: B tetap transaksi, A dapat komisi, A tak bisa TUKAR', async ()
   assert.match(await say('628222', 'SAL'), /DINONAKTIFKAN/)
 
   // B tetap bisa transaksi dengan harga penuh (modal 9500 + 1000 + 500 = 11000)
-  const beli = await say('628444', 'BELI.PULSA10.081234567')
+  const beli = await say('628444', 'PULSA10.081234567')
   assert.match(beli, /^#T\d+ PULSA10\.081234567 akan diproses @\d\d:\d\d\. Sisa Saldo 50\.000 - 11\.000 = 39\.000$/)
   assert.equal(icsOrders.at(-1).body.dest_number, '081234567')
   const idTrx = beli.match(/^#(T\d+) /)[1]
@@ -387,7 +380,7 @@ test('nonaktif A: B tetap transaksi, A dapat komisi, A tak bisa TUKAR', async ()
   assert.equal(await say('628222', 'TUKAR'), 'Akun Anda nonaktif')
 
   // aktifkan lagi -> komisi bisa dicairkan
-  assert.match(await say('628111', 'AKTIF.RS0001.1234'), /DIAKTIFKAN/)
+  assert.match(await say('628111', 'A.RS0001.1234'), /DIAKTIFKAN/i)
   const tukar = await say('628222', 'TUKAR')
   assert.match(tukar, /500/)
   const a2 = db.raw.prepare(`SELECT komisi, saldo FROM agen WHERE nohp = '08222'`).get()
@@ -397,12 +390,12 @@ test('nonaktif A: B tetap transaksi, A dapat komisi, A tak bisa TUKAR', async ()
 
 test('BELI ditolak saat saldo kurang', async () => {
   db.raw.prepare(`UPDATE agen SET saldo = 100 WHERE nohp = '08444'`).run()
-  assert.match(await say('628444', 'BELI.PULSA10.0812'), /^Pulsa 10 PULSA10\.0812 GAGAL\. Saldo tidak cukup\. Sal 100 @\d\d:\d\d$/)
+  assert.match(await say('628444', 'PULSA10.0812'), /^Pulsa 10 PULSA10\.0812 GAGAL\. Saldo tidak cukup\. Sal 100 @\d\d:\d\d$/)
 })
 
 test('transaksi menyimpan harga modal & markup admin saat itu', async () => {
   db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08444'`).run()
-  const r = await say('628444', 'BELI.PULSA10.08123')
+  const r = await say('628444', 'PULSA10.08123')
   assert.match(r, /PULSA10\.08123 akan diproses @\d\d:\d\d\./)
   const idTrx = r.match(/^#(T\d+) /)[1]
   finalize(db, idTrx, { status: 'sukses' })
@@ -448,28 +441,34 @@ test('kirim gagal (nack 401) tidak menjatuhkan handler', async () => {
 
 test('PRDK & SYNC dihapus: katalog disinkron otomatis lewat cron + cache TTL', async () => {
   const before = db.listProduk().length
-  assert.match(await say('628111', 'PRDK.X.X.100'), /\*Super admin\*/) // tak dikenal: menu owner
-  assert.match(await say('628111', 'SYNC'), /\*Super admin\*/) // SYNC dihapus
+  assert.match(await say('628111', 'PRDK.X.X.100'), /^Topup Saldo:/) // tak dikenal: menu owner
+  assert.match(await say('628111', 'SYNC'), /^Topup Saldo:/) // SYNC dihapus
   // mitra: teks tak dikenal kini dibalas saran format
   assert.match(await say('628222', 'SYNC'), /^Format tdk dikenal\.\nSaran :\n<CH>\.<KODEPRODUK> \/ ketik FORMAT$/)
   assert.equal(db.listProduk().length, before)
 })
 
-test('MKP per produk menimpa general', async () => {
-  // general markup = root markup (0). PULSA10 = 9500 + Ani 1000 = 10500
-  assert.match(await say('628111', 'MKP.PULSA10.2000'), /Markup produk PULSA10 diubah/)
-  const c = await say('628222', 'CH.PULSA10')
-  assert.match(c, /12\.500/) // 9500 + admin 2000 + Ani 1000
+test('MP menimpa MP2 dan markup umum; DELMP fallback ke MP2 lalu umum', async () => {
+  // Markup umum A = 500 (REG). MP PULSA10=2000 menang atas umum.
+  assert.match(await say('628111', 'MP.RS0001.PULSA10=2000.1234'), /Markup produk PULSA10 untuk RS0001 diubah menjadi 2\.000/)
+  assert.match(await say('628222', 'CH.PULSA10'), /11\.500/) // 9500 + 2000
+  // MP2 admin 700 kalah oleh MP
+  assert.match(await say('628111', 'MP2.PULSA10=700.1234'), /Markup produk PULSA10 untuk semua downline diubah menjadi 700/)
+  assert.match(await say('628222', 'CH.PULSA10'), /11\.500/)
+  // hapus MP -> jatuh ke MP2 700 (bukan umum 500)
+  assert.match(await say('628111', 'DELMP.RS0001.PULSA10.1234'), /dihapus/)
+  assert.match(await say('628222', 'CH.PULSA10'), /10\.200/)
+  // hapus MP2 -> jatuh ke markup umum 500
+  assert.match(await say('628111', 'DELMP3.PULSA10.1234'), /dihapus/)
+  assert.match(await say('628222', 'CH.PULSA10'), /10\.000/)
+  // kembalikan MP 1000 untuk test berikutnya
+  assert.match(await say('628111', 'MP.RS0001.PULSA10=1000.1234'), /1\.000/)
 })
 
-test('MKP general (tanpa kode)', async () => {
-  // hapus override per produk supaya general markup berlaku
-  db.raw.prepare(`UPDATE produk SET markup = NULL WHERE kode = 'PULSA10'`).run()
-  assert.match(await say('628111', 'MKP.500'), /Markup general/)
-  const c = await say('628222', 'CH.PULSA10')
-  // PULSA10 tanpa override per produk -> 9500 + admin 500 + Ani 1000
-  assert.match(c, /11\.000/)
-  assert.match(await say('628111', 'MKP.0'), /Markup general/)
+test('DELMP2 menghapus markup umum downline', async () => {
+  assert.match(await say('628111', 'DELMP2.RS0001.1234'), /Markup umum RS0001 dihapus/)
+  assert.match(await say('628222', 'CH.XDA40'), /76\.000/) // XDA40 modal 76000 tanpa markup
+  assert.match(await say('628111', 'MARKUP.RS0001.500.1234'), /500/)
 })
 
 test('LPRDK list produk', async () => {
@@ -478,20 +477,20 @@ test('LPRDK list produk', async () => {
   assert.match(r, /available/)
 })
 
-test('TSAL: admin tambah saldo mitra via nomor HP + mutasi + notifikasi', async () => {
+test('TOPUP: admin tambah saldo mitra via kodeRS + mutasi + notifikasi', async () => {
   const target = db.findAgenByNohp('628222')
   const saldoAwal = target.saldo
 
   // mitra biasa ditolak
-  assert.equal(await say('628222', 'TSAL.628222.10000.1234'), 'Khusus admin')
+  assert.equal(await say('628222', 'TOPUP.RS0001.10000.1234'), 'Khusus admin')
   // PIN salah & nominal invalid ditolak
-  assert.equal(await say('628111', 'TSAL.628222.10000.9999'), 'PIN salah')
-  assert.match(await say('628111', 'TSAL.628222.0.1234'), /Nominal harus bilangan bulat > 0/)
-  assert.match(await say('628111', 'TSAL.628222.-5000.1234'), /Nominal harus bilangan bulat > 0/)
-  assert.match(await say('628111', 'TSAL.628999999.10000.1234'), /tidak ditemukan/)
+  assert.equal(await say('628111', 'TOPUP.RS0001.10000.9999'), 'PIN salah')
+  assert.match(await say('628111', 'TOPUP.RS0001.0.1234'), /Nominal harus bilangan bulat > 0/)
+  assert.match(await say('628111', 'TOPUP.RS0001.-5000.1234'), /Nominal harus bilangan bulat > 0/)
+  assert.match(await say('628111', 'TOPUP.RS9999.10000.1234'), /tidak ditemukan/)
 
-  // admin isi saldo memakai format 08... (normalisasi ke 628...)
-  await say('628111', 'TSAL.08222.25000.1234')
+  // admin isi saldo mitra
+  await say('628111', 'TOPUP.RS0001.25000.1234')
   assert.equal(db.findAgenById(target.id).saldo, saldoAwal + 25000)
   // admin dapat konfirmasi & user tujuan dapat notifikasi
   assert.ok(
@@ -504,30 +503,30 @@ test('TSAL: admin tambah saldo mitra via nomor HP + mutasi + notifikasi', async 
   )
   // tercatat di mutasi (REK)
   const rek = await say('628222', 'REK')
-  assert.match(rek, / 25\.000 Tambah saldo oleh Admin/)
+  assert.match(rek, /TOPUP RS0001 oleh ADM001 \+25\.000/)
   assert.match(rek, /Saldo akhir Rp\. /)
   // admin isi saldo sendiri: saldo bertambah tanpa notifikasi ganda
   const adminAwal = db.findAgenByNohp('628111').saldo
-  await say('628111', 'TSAL.628111.10000.1234')
+  await say('628111', 'TOPUP.ADM001.10000.1234')
   assert.equal(db.findAgenByNohp('628111').saldo, adminAwal + 10000)
   assert.equal(sent.length, 1, 'isi saldo sendiri tidak kirim pesan ganda')
 })
 
-test('KSAL: admin kurang saldo mitra via nomor HP + guard saldo cukup + mutasi', async () => {
+test('KSAL: admin kurang saldo mitra via kodeRS + guard saldo cukup + mutasi', async () => {
   const target = db.findAgenByNohp('628222')
   const saldoAwal = target.saldo
 
   // mitra biasa & PIN salah ditolak
-  assert.equal(await say('628222', 'KSAL.628222.5000.1234'), 'Khusus admin')
-  assert.equal(await say('628111', 'KSAL.628222.5000.9999'), 'PIN salah')
+  assert.equal(await say('628222', 'KSAL.RS0001.5000.1234'), 'Khusus admin')
+  assert.equal(await say('628111', 'KSAL.RS0001.5000.9999'), 'PIN salah')
 
   // nominal melebihi saldo ditolak (tidak boleh minus)
-  const over = await say('628111', `KSAL.08222.${saldoAwal + 1000}.1234`)
+  const over = await say('628111', `KSAL.RS0001.${saldoAwal + 1000}.1234`)
   assert.match(over, /tidak cukup/)
   assert.equal(db.findAgenById(target.id).saldo, saldoAwal)
 
-  // kurangi saldo via format 08...
-  await say('628111', 'KSAL.08222.10000.1234')
+  // kurangi saldo mitra
+  await say('628111', 'KSAL.RS0001.10000.1234')
   assert.equal(db.findAgenById(target.id).saldo, saldoAwal - 10000)
   assert.ok(
     sent.some((m) => m.jid === '628111@s.whatsapp.net' && /dikurangi 10\.000/.test(m.text)),
@@ -538,36 +537,35 @@ test('KSAL: admin kurang saldo mitra via nomor HP + guard saldo cukup + mutasi',
     'notifikasi ke user tujuan'
   )
   const rek = await say('628222', 'REK')
-  assert.match(rek, / -10\.000 Kurang saldo oleh Admin/)
+  assert.match(rek, /KSAL RS0001 oleh ADM001 -10\.000/)
   assert.match(rek, /Saldo akhir Rp\. /)
 
   // admin kurangi saldo sendiri tanpa notifikasi ganda
   const adminAwal = db.findAgenByNohp('628111').saldo
-  await say('628111', 'KSAL.628111.5000.1234')
+  await say('628111', 'KSAL.ADM001.5000.1234')
   assert.equal(db.findAgenByNohp('628111').saldo, adminAwal - 5000)
   assert.equal(sent.length, 1)
 })
 
-test('BELI produk: harga pakai general markup, profit masuk ke markup_admin', async () => {
-  db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08222'`).run()
-  assert.match(await say('628111', 'MKP.2000'), /Markup general/)
-  const r = await say('628222', 'BELI.PULSA10.0811999')
-  assert.match(r, /Sisa Saldo 50\.000 - 12\.500 = 37\.500$/) // 9500 + admin 2000 + Ani 1000
+test('admin sesi membeli dengan harga modal katalog', async () => {
+  db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08111'`).run()
+  const r = await say('628111', 'PULSA10.0811999')
+  assert.match(r, /Sisa Saldo 50\.000 - 9\.500 = 40\.500$/)
   const idTrx = r.match(/^#(T\d+) /)[1]
   finalize(db, idTrx, { status: 'sukses' })
 })
 
 test('tujuan masih proses: order kedua ke nomor sama ditolak, tidak kirim ke supplier', async () => {
   db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08222'`).run()
-  const first = await say('628222', 'BELI.PULSA10.0813001')
+  const first = await say('628222', 'PULSA10.0813001')
   assert.match(first, /akan diproses/)
   const saldoSetelahPertama = db.findAgenByNohp('628222').saldo
 
-  const second = await say('628222', 'BELI.PULSA10.0813001')
+  const second = await say('628222', 'PULSA10.0813001')
   assert.match(second, /Tujuan masih diproses/)
   assert.equal(db.findAgenByNohp('628222').saldo, saldoSetelahPertama, 'saldo tidak terpotong lagi')
 
-  const other = await say('628222', 'BELI.PULSA10.0813002')
+  const other = await say('628222', 'PULSA10.0813002')
   assert.match(other, /akan diproses/, 'nomor tujuan lain tetap bisa')
 
   finalize(db, first.match(/^#(T\d+) /)[1], { status: 'gagal' })
@@ -575,48 +573,41 @@ test('tujuan masih proses: order kedua ke nomor sama ditolak, tidak kirim ke sup
   db.raw.prepare(`DELETE FROM transaksi WHERE tujuan IN ('0813001','0813002')`).run()
 })
 
-test('LAP admin: seluruh session (Omzet = Modal + Komisi Jaringan + Profit)', async () => {
-  const r = await say('628111', 'LAP.BULAN')
-  assert.match(r, /^Trx: /)
-  // 3 trx sukses:
-  // - 2x oleh B: profit admin 1000 (MKP 0 + A.markup 1000), komisi A 500
-  // - 1x oleh A: profit admin 3000 (MKP 2000 + A.markup 1000), komisi 0
-  assert.match(r, /Omzet: 34\.500/)
-  assert.match(r, /Modal: 28\.500/)
-  assert.match(r, /Komisi Jaringan: 1\.000/)
-  assert.match(r, /Profit: 5\.000/)
-  // daftar baris: KODE.TUJUAN Rp.harga @dd/mm hh:mm:ss =Sukses
-  assert.match(r, /\nPULSA10\.0811999 Rp\.12\.500 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
-  assert.match(await say('628111', 'MKP.0'), /Markup general/)
+test('LAP admin: seluruh session 6 jam, format baris baru tanpa ringkasan', async () => {
+  const r = await say('628111', 'LAP')
+  assert.doesNotMatch(r, /^Tgl\./)
+  assert.match(r, /PULSA10\.0811999 Rp9\.500 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
+  assert.match(r, /PULSA10\.081234567 Rp11\.000 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
+  assert.doesNotMatch(r, /Omzet:|Modal:|Komisi Jaringan:|Profit:/)
 })
 
 test('LAP uplink: jaringannya sendiri & TUKAR tidak menghapus histori komisi di LAP', async () => {
-  const r = await say('628222', 'LAP.BULAN')
-  assert.match(r, /Trx: /) // mitra jaringan (punya downline) dapat ringkasan
-  assert.match(r, /PULSA10\.081234567 Rp\.11\.000 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
+  const r = await say('628222', 'LAP')
+  assert.doesNotMatch(r, /^Tgl\./) // tanpa header untuk LAP 6 jam
+  assert.match(r, /PULSA10\.081234567 Rp11\.000 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
 })
 
 test('berjenjang tak terbatas: Admin -> A -> B -> C (profit admin, komisi tiap level, LAP jaringan B)', async () => {
   // B (628444, markup 500 dari A) mendaftarkan C (6285551) dengan markup 300
-  assert.match(await say('628444', 'DAFTAR.Citra.Depok.6285551.300.1234'), /RS0003/)
+  assert.match(await say('628444', 'REG.Citra.Depok.6285551.300.1234'), /RS0003/)
   db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '085551'`).run()
-  // Set MKP general = 200; A.markup = 1000 (dr admin), B.markup = 500 (dr A), C.markup = 300 (dr B)
-  assert.match(await say('628111', 'MKP.200'), /Markup general/)
+  // MP2 admin = 200 (kalah oleh MP A = 1000), B.umum = 500 (dr A), C.umum = 300 (dr B)
+  assert.match(await say('628111', 'MP2.PULSA10=200.1234'), /Markup produk PULSA10 untuk semua downline/)
 
   const komABefore = db.findAgenByNohp('628222').komisi
   const komBBefore = db.findAgenByNohp('628444').komisi
 
-  // C beli PULSA10 (modal 9500): bayar 9500 + 200 + 1000 + 500 + 300 = 11.500
+  // C beli PULSA10 (modal 9500): bayar 9500 + 1000 + 500 + 300 = 11.300
   const beliC = await say('6285551', 'PULSA10.08991234')
-  assert.match(beliC, / Sisa Saldo [\d.]+ - 11\.500 = [\d.]+$/)
+  assert.match(beliC, / Sisa Saldo [\d.]+ - 11\.300 = [\d.]+$/)
   const idTrx = beliC.match(/^#(T\d+) /)[1]
   finalize(db, idTrx, { status: 'sukses', sn: 'SN-C' })
 
   const trx = db.getTransaksi(idTrx)
   assert.equal(trx.harga_modal, 9500)
-  assert.equal(trx.markup_admin, 1200) // MKP 200 + A.markup 1000
-  assert.equal(trx.markup_total, 2000) // 200 + 1000 + 500 + 300
-  assert.equal(trx.harga_efektif, 11500)
+  assert.equal(trx.markup_admin, 1000) // edge root->A (MP 1000 menang atas MP2 200)
+  assert.equal(trx.markup_total, 1800) // 1000 + 500 + 300
+  assert.equal(trx.harga_efektif, 11300)
 
   // Admin: komisi tetap 0 (masuk Profit), A dapat B.markup (500), B dapat C.markup (300)
   assert.equal(db.findAgenByNohp('628111').komisi, 0)
@@ -624,13 +615,13 @@ test('berjenjang tak terbatas: Admin -> A -> B -> C (profit admin, komisi tiap l
   assert.equal(db.findAgenByNohp('628444').komisi, komBBefore + 300)
 
   // Level B yang punya downline C: LAP memuat transaksi jaringan (termasuk milik C)
-  const lapB = await say('628444', 'LAP.BULAN')
-  assert.match(lapB, /PULSA10\.08991234 Rp\.11\.500 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
+  const lapB = await say('628444', 'LAP')
+  assert.match(lapB, /PULSA10\.08991234 Rp11\.300 @\d\d\/\d\d \d\d:\d\d:\d\d =Sukses/)
 
   // Uji juga saat A.markup = 0 (admin tanpa markup per-reseller): A TETAP dapat komisi 500 dari B!
-  assert.match(await say('628111', 'MP.RS0001.0.1234'), /Markup RS0001 diubah menjadi 0/)
+  assert.match(await say('628111', 'DELMP.RS0001.PULSA10.1234'), /dihapus/) // jatuh ke MP2 200
   const beliC2 = await say('6285551', 'PULSA10.08991235')
-  assert.match(beliC2, /- 10\.500 =/) // 9500 + 200 + 0 + 500 + 300
+  assert.match(beliC2, /- 10\.500 =/) // 9500 + 200 (MP2) + 500 + 300
   const idTrx2 = beliC2.match(/^#(T\d+) /)[1]
   finalize(db, idTrx2, { status: 'sukses', sn: 'SN-C2' })
   assert.equal(db.findAgenByNohp('628222').komisi, komABefore + 1000, 'A tetap dapat 500 meski A.markup = 0')
@@ -638,21 +629,21 @@ test('berjenjang tak terbatas: Admin -> A -> B -> C (profit admin, komisi tiap l
   assert.equal(db.findAgenByNohp('628111').komisi, 0)
 
   // Kembalikan state untuk test selanjutnya
-  assert.match(await say('628111', 'MP.RS0001.1000.1234'), /1\.000/)
-  assert.match(await say('628111', 'MKP.0'), /Markup general/)
+  assert.match(await say('628111', 'MP.RS0001.PULSA10=1000.1234'), /1\.000/)
+  assert.match(await say('628111', 'DELMP3.PULSA10.1234'), /dihapus/)
 })
 
-test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo, TPAY atur rekening', async () => {
+test('TIKET deposit: tiket dengan kode unik, BATAL.TIKET batalkan, TDEP konfirmasi saldo, TPAY atur rekening', async () => {
   db.raw.prepare(`UPDATE agen SET saldo = 0 WHERE nohp = '08222'`).run()
   // admin atur rekening + jam
   assert.match(await say('628111', 'TPAY.BCA.2390922089.Muhammad.Tasin'), /BCA 2390922089/)
 
-  const t1 = await say('628222', 'TIKET.1700000.1234')
+  const t1 = await say('628222', 'TIKET.1700000')
   assert.match(t1, /Tiket dibuat pada Tanggal \d\d\/\d\d \d\d:\d\d:\d\d WIB/)
   assert.match(t1, /Silahkan Transfer Rp\. 1\.700\.\d{3}/) // nominal + kode unik 3 digit
   assert.match(t1, /BCA 2390922089/)
   assert.match(t1, /A\.N Muhammad Tasin/)
-  assert.match(t1, /Ketik CS\nTiket Open jam 08\.00 - 23\.00$/)
+  assert.match(t1, /Ketik K\.<pesan>\nTiket Open jam 08\.00 - 23\.00$/)
   assert.match(t1, /Jika 10 menit Saldo tidak bertambah silahkan lapor CS/)
   assert.doesNotMatch(t1, /bukti transfer/)
   const depRow = db.pendingDepositOf(db.findAgenByNohp('628222').id)
@@ -663,19 +654,19 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
 
   // tiket kedua diblokir selama pending
   assert.match(
-    await say('628222', 'TIKET.50000.1234'),
+    await say('628222', 'TIKET.50000'),
     new RegExp(`^Masih ada tiket Rp1\\.700\\.\\d{3} dengan id ${depRow.id_deposit} yang belum di bayar\\.`)
   )
   // TIKET tanpa argumen memakai kalimat yang sama
-  assert.equal(await say('628222', 'TIKET'), await say('628222', 'TIKET.50000.1234'))
+  assert.equal(await say('628222', 'TIKET'), await say('628222', 'TIKET.50000'))
 
   // BTL milik orang lain ditolak; milik sendiri dibatalkan
-  assert.match(await say('628111', `BTL.${depRow.id_deposit}.1234`), /Tiket tidak ditemukan/)
-  assert.match(await say('628222', `BTL.${depRow.id_deposit}.1234`), /dibatalkan/)
+  assert.match(await say('628111', `BATAL.TIKET.${depRow.id_deposit}`), /Tidak ada tiket pending|Tiket tidak ditemukan/)
+  assert.match(await say('628222', `BATAL.TIKET.${depRow.id_deposit}`), /dibatalkan/)
   assert.equal(db.getDeposit(depRow.id_deposit).status, 'batal')
 
   // buat tiket baru lagi, lalu TDEP oleh admin (id lowercase + kredit penuh termasuk kode unik)
-  const t2 = await say('628222', 'TIKET.1700000.1234')
+  const t2 = await say('628222', 'TIKET.1700000')
   assert.match(t2, /Silahkan Transfer/)
   const dep2 = db.pendingDepositOf(db.findAgenByNohp('628222').id)
   assert.match(await say('628222', `TDEP.${dep2.id_deposit}.1234`), /Khusus admin/)
@@ -696,21 +687,21 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
   assert.match(await say('628111', `TDEP.${dep2.id_deposit}.1234`), /sudah sukses/)
 
   // Tiket baru: footer otomatis, tanpa instruksi bukti transfer
-  const t3 = await say('628222', 'TIKET.50000.1234')
+  const t3 = await say('628222', 'TIKET.50000')
   const dep3 = db.pendingDepositOf(db.findAgenByNohp('628222').id)
-  assert.match(t3, /Ketik CS\nTiket Open jam 08\.00 - 23\.00$/)
+  assert.match(t3, /Ketik K\.<pesan>\nTiket Open jam 08\.00 - 23\.00$/)
 
-  // CS tanpa pesan: kirim nomor admin sesi
+  // K.<pesan> meneruskan pesan ke admin sesi; K dengan ID tiket deteksi konfirmasi
   sent.length = 0
-  assert.equal(await say('628222', 'CS'), 'Silahkan hubungi CS kami di WhatsApp 08111')
-  assert.equal(sent.find((s) => s.jid === '628111@s.whatsapp.net'), undefined)
+  await say('628222', 'K.tolong cek harga paket')
+  assert.match(sent.find((s) => s.jid === '628111@s.whatsapp.net').text, /Pesan Mitra/)
+  assert.match(sent.find((s) => s.jid === '628222@s.whatsapp.net').text, /teruskan ke Admin/)
 
-  // Pesan CS yang memuat ID deposit diteruskan sebagai konfirmasi (gambar tidak diunggah ulang)
   sent.length = 0
   await handlers.message({
     key: { remoteJid: '628222@s.whatsapp.net', fromMe: false },
     message: {
-      imageMessage: { caption: `CS.${dep3.id_deposit} sudah saya transfer`, mimetype: 'image/jpeg' },
+      imageMessage: { caption: `K.${dep3.id_deposit} sudah saya transfer`, mimetype: 'image/jpeg' },
     },
     pushName: 'tester',
   })
@@ -719,21 +710,16 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
   assert.equal(toAdmin.text.type, undefined, 'bukti transfer tidak lagi diunggah')
   assert.match(toAdmin.text, /Konfirmasi Transfer/)
   assert.match(toAdmin.text, /pending/)
-  assert.match(sent[sent.length - 1].text, /sudah diteruskan ke Admin\/CS/)
+  assert.match(sent[sent.length - 1].text, /sudah diteruskan ke Admin/)
 
   // tanpa kata "konfirmasi" tetap terdeteksi; ID tidak ada tetap diteruskan
   sent.length = 0
   await handlers.message({
     key: { remoteJid: '628222@s.whatsapp.net', fromMe: false },
-    message: { conversation: 'CS transfer d9999 cek ya' },
+    message: { conversation: 'K.transfer d9999 cek ya' },
     pushName: 'tester',
   })
   assert.match(sent.find((s) => s.jid === '628111@s.whatsapp.net').text, /tiket tidak ditemukan/)
-
-  // CS biasa (tanpa ID) tetap jadi pesan CS
-  sent.length = 0
-  await say('628222', 'CS.tolong cek harga paket')
-  assert.match(sent.find((s) => s.jid === '628111@s.whatsapp.net').text, /CS dari Mitra/)
 
   // HPAY hapus rekening
   assert.match(await say('628111', 'HPAY.BCA'), /dihapus/)
@@ -741,9 +727,9 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
 
   // ---- QRIS: metode kedua di samping transfer bank, gambar maksimal 1 ----
   // Tanpa metode sama sekali: tiket ditolak (batalkan dulu tiket pending dep3)
-  await say('628222', `BTL.${dep3.id_deposit}.1234`)
-  assert.match(await say('628222', 'TIKET.50000.1234'), /Admin belum mengatur rekening deposit/)
-  assert.match(await say('628222', 'QRIS.50000.1234'), /Method QRIS belum di atur oleh admin/)
+  await say('628222', `BATAL.TIKET.${dep3.id_deposit}`)
+  assert.match(await say('628222', 'TIKET.50000'), /Admin belum mengatur rekening deposit/)
+  assert.match(await say('628222', 'QRIS.50000'), /Method QRIS belum di atur oleh admin/)
   // Semua bentuk QRIS kena pesan sama: tanpa parameter & PIN salah
   assert.match(await say('628222', 'QRIS'), /Method QRIS belum di atur oleh admin/)
   assert.match(await say('628222', 'QRIS.50000.9999'), /Method QRIS belum di atur oleh admin/)
@@ -773,7 +759,7 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
 
   // Kedua metode aktif bersamaan: QRIS jalan & gambar dikirim
   sent.length = 0
-  await say('628222', 'QRIS.50000.1234')
+  await say('628222', 'QRIS.50000')
   const qrisMsg = sent.find((s) => s.jid === '628222@s.whatsapp.net')
   assert.equal(qrisMsg.text.type, 'image')
   assert.match(qrisMsg.text.caption, /Silahkan Scan QRIS Rp\. 50\.\d{3}/)
@@ -792,19 +778,19 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
   assert.match(await say('628111', 'HQRIS'), /QRIS dihapus/)
   assert.equal(db.getSetting('qris_image'), '')
   assert.match(await say('628111', 'HQRIS'), /QRIS belum diatur/)
-  assert.match(await say('628222', 'QRIS.50000.1234'), /Method QRIS belum di atur oleh admin/)
+  assert.match(await say('628222', 'QRIS.50000'), /Method QRIS belum di atur oleh admin/)
   assert.match(await say('628111', 'TPAY.BCA.2390922089.Muhammad.Tasin'), /BCA 2390922089/)
-  assert.match(await say('628222', 'TIKET.50000.1234'), /^Tiket dibuat pada Tanggal/)
-  await say('628222', `BTL.${db.pendingDepositOf(db.findAgenByNohp('628222').id).id_deposit}.1234`)
+  assert.match(await say('628222', 'TIKET.50000'), /^Tiket dibuat pada Tanggal/)
+  await say('628222', `BATAL.TIKET.${db.pendingDepositOf(db.findAgenByNohp('628222').id).id_deposit}`)
 
   // TIKET.ID — cek status tiket (batal maupun sukses)
   assert.match(await say('628222', `TIKET.${dep3.id_deposit}`), /Status: batal/)
   assert.match(await say('628222', `TIKET.${dep2.id_deposit}`), /Status: sukses/)
-  assert.match(await say('628222', 'TIKET.D9999'), /PIN salah|Tiket tidak ditemukan/)
+  assert.match(await say('628222', 'TIKET.D9999'), /Tiket tidak ditemukan/)
 
   // TLIST — tiket pending baru (QRIS sudah TDEP, dep3 batal); mitra ditolak
   assert.match(await say('628222', 'TLIST'), /Khusus admin/)
-  const pend = await say('628222', 'TIKET.50000.1234')
+  const pend = await say('628222', 'TIKET.50000')
   const pendId = pend.match(/Tiket dibuat/) ? db.pendingDepositOf(db.findAgenByNohp('628222').id).id_deposit : ''
   const tlist = await say('628111', 'TLIST')
   assert.match(tlist, new RegExp(`${pendId} — RS0001`))
@@ -823,39 +809,39 @@ test('TIKET deposit: tiket dengan kode unik, BTL batalkan, TDEP konfirmasi saldo
   assert.equal(db.getDeposit(pendId).status, 'expired')
   assert.equal(db.pendingDepositOf(db.findAgenByNohp('628222').id), undefined)
   assert.match(await say('628222', `TIKET.${pendId}`), /Status: expired/)
-  assert.match(await say('628222', `BTL.${pendId}.1234`), /kedaluwarsa/)
+  assert.match(await say('628222', `BATAL.TIKET.${pendId}`), /kedaluwarsa/)
   assert.match(await say('628111', `TDEP.${pendId}.1234`), /kedaluwarsa/)
   // tiket baru tidak lagi diblokir tiket yang sudah kedaluwarsa (rekening bank sudah diatur lagi)
-  assert.match(await say('628222', 'TIKET.50000.1234'), /^Tiket dibuat pada Tanggal/)
-  await say('628222', `BTL.${db.pendingDepositOf(db.findAgenByNohp('628222').id).id_deposit}.1234`)
+  assert.match(await say('628222', 'TIKET.50000'), /^Tiket dibuat pada Tanggal/)
+  await say('628222', `BATAL.TIKET.${db.pendingDepositOf(db.findAgenByNohp('628222').id).id_deposit}`)
 
-  // GPN — admin reset PIN downline
-  assert.match(await say('628222', 'GPN.RS0001'), /GPN\.KODE/)
-  assert.match(await say('628111', 'GPN.RS0001.5678.9999'), /PIN salah/)
-  sent.length = 0
-  await say('628111', 'GPN.RS0001.5678.1234')
-  assert.ok(sent.some((s) => s.jid === '628111@s.whatsapp.net' && /PIN RS0001 direset/.test(s.text)))
+  // RPIN - admin reset PIN downline menjadi 1234
+  assert.match(await say('628222', 'RPIN.RS0001'), /Gunakan format: RPIN\.<kodeRS>\.<pin>/)
+  assert.match(await say('628111', 'RPIN.RS0001.9999'), /PIN salah/)
+  // A ganti PIN sendiri dulu ke 5678, lalu admin reset ke 1234
+  assert.match(await say('628222', 'GP.1234.5678'), /PIN berhasil diganti/)
   assert.ok(verifyPin('5678', db.findAgenByNohp('628222').pin_hash))
-  const notice = sent.find((s) => s.jid === '628222@s.whatsapp.net')
-  assert.match(notice.text, /direset oleh admin menjadi 5678/)
-  // balikkan PIN ke 1234 untuk tes berikutnya
   sent.length = 0
-  await say('628222', 'GP.1234.5678')
-  assert.ok(verifyPin('1234', db.findAgenByNohp('628222').pin_hash), 'PIN kembali 1234')
+  await say('628111', 'RPIN.RS0001.1234')
+  assert.ok(sent.some((s) => s.jid === '628111@s.whatsapp.net' && /PIN RS0001 direset menjadi 1234/.test(s.text)))
+  assert.ok(verifyPin('1234', db.findAgenByNohp('628222').pin_hash))
+  const notice = sent.find((s) => s.jid === '628222@s.whatsapp.net')
+  assert.match(notice.text, /direset menjadi 1234/)
 })
 
-test('CEK/REK: transaksi pending tampil & mutasi tercatat; BTL kini stub deposit', async () => {
+test('CEK/REK: format CEK baru, mutasi tercatat; order tidak bisa dibatalkan', async () => {
   db.raw.prepare(`UPDATE agen SET saldo = 50000 WHERE nohp = '08222'`).run()
-  const r = await say('628222', 'BELI.PULSA10.0811777')
+  const r = await say('628222', 'PULSA10.0811777')
   const idTrx = r.match(/^#(T\d+) /)[1]
 
-  assert.match(await say('628222', 'CEK'), new RegExp(`${idTrx} — PULSA10 → 0811777`))
-  assert.match(await say('628222', `CEK.${idTrx}`), /Status: proses/)
+  assert.equal(await say('628222', 'CEK'), 'Gunakan format: CEK.<nomor>')
+  const cek = await say('628222', 'CEK.0811777')
+  assert.match(cek, /^@\d\d\/\d\d\/\d\d\nRS0001 PULSA10\.0811777 \d\d:\d\d Pending SN: $/)
   // keterangan mutasi: kode produk + nomor tujuan (tanpa id trx)
   assert.match(await say('628222', 'REK'), /Beli PULSA10 0811777/)
 
   // BTL kini untuk tiket deposit; transaksi order tidak bisa dibatalkan
-  assert.match(await say('628222', `BTL.${idTrx}.1234`), /Tiket tidak ditemukan/)
+  assert.match(await say('628222', `BATAL.TIKET.${idTrx}`), /Tidak ada tiket pending|Tiket tidak ditemukan/)
   assert.equal(db.getTransaksi(idTrx).status, 'proses')
 
   finalize(db, idTrx, { status: 'gagal' })
@@ -876,8 +862,8 @@ test('REK: 100 baris per pesan, sisa ke bubble berikutnya, saldo akhir di pesan 
   const bubbles = sent.filter((s) => s.jid === '628222@s.whatsapp.net').map((s) => s.text)
   assert.equal(bubbles.length, 2, '130 baris -> 2 bubble')
   assert.equal(bubbles[0].split('\n').length, 100)
-  assert.match(bubbles[0], /Beli uji 1\n/) // urut lama -> baru
-  assert.match(bubbles[0], /Beli uji 100$/)
+  assert.match(bubbles[0], /Beli uji 1 -1\.000 saldo 0\n/) // urut lama -> baru
+  assert.match(bubbles[0], /Beli uji 100 -1\.000 saldo 0$/)
   assert.doesNotMatch(bubbles[0], /Saldo akhir/)
   assert.equal(bubbles[1].split('\n').length, 31) // 30 baris + saldo akhir
   assert.match(bubbles[1], /Beli uji 130/)
@@ -885,12 +871,13 @@ test('REK: 100 baris per pesan, sisa ke bubble berikutnya, saldo akhir di pesan 
   db.raw.prepare(`DELETE FROM mutasi WHERE agen_id = ?`).run(mitra.id)
 })
 
-test('LAP: transaksi gagal langsung ikut tampil tanpa LAP.semua', async () => {
-  const r = await say('628111', 'LAP.BULAN')
+test('LAP: transaksi gagal langsung ikut tampil', async () => {
+  const r = await say('628111', 'LAP')
+  assert.doesNotMatch(r, /^Tgl\./)
   assert.match(r, /=Gagal/)
 })
 
-test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK.TUJUAN (ambil terakhir)', async () => {
+test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK nomor (ambil terakhir)', async () => {
   await seedIcs({ code: 'XDA13', name: 'XL Data 13GB', price: 20000, type: 'xda', status: 'available', stock: 10 })
   await seedIcs({ code: 'XDA40', name: 'XL Data 40GB', price: 30000, type: 'xda', status: 'available', stock: 10 })
   db.raw.prepare(`UPDATE agen SET saldo = 200000 WHERE nohp = '08222'`).run()
@@ -898,7 +885,7 @@ test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK.T
   // 1) Beli singkat tunggal tanpa BELI dan tanpa PIN: KODE.TUJUAN
   icsOrders.length = 0
   const r1 = await say('628222', 'xda13.08777777')
-  assert.match(r1, /^#T\d+ XDA13\.08777777 akan diproses @\d\d:\d\d\. Sisa Saldo [\d.]+ - 21\.000 = 179\.000$/)
+  assert.match(r1, /^#T\d+ XDA13\.08777777 akan diproses @\d\d:\d\d\. Sisa Saldo 200\.000 - 20\.500 = 179\.500$/)
   assert.match(icsOrders[0]?.url ?? '', /\/api\/reseller\/trx$/)
   assert.equal(icsOrders[0].body.dest_number, '08777777')
   const id1 = r1.match(/^#(T\d+) /)[1]
@@ -906,17 +893,15 @@ test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK.T
 
   // 2) Format bolak-balik tunggal: TUJUAN.KODE
   const r2 = await say('628222', '08777777.xda40')
-  assert.match(r2, /^#T\d+ XDA40\.08777777 akan diproses @\d\d:\d\d\. Sisa Saldo 179\.000 - 31\.000 = 148\.000$/)
+  assert.match(r2, /^#T\d+ XDA40\.08777777 akan diproses @\d\d:\d\d\. Sisa Saldo 179\.500 - 30\.500 = 149\.000$/)
   const id2 = r2.match(/^#(T\d+) /)[1]
   finalize(db, id2, { status: 'sukses', sn: 'SN-TERAKHIR' })
 
   // 3) CEK.TUJUAN memilih transaksi paling terakhir (id2, bukan id1) + dukung 628 <-> 08
   const cek1 = await say('628222', 'CEK.08777777')
-  assert.match(cek1, new RegExp(`ID: ${id2}`))
-  assert.match(cek1, /Produk: XDA40/)
-  assert.match(cek1, /SN: SN-TERAKHIR/)
+  assert.match(cek1, /^@\d\d\/\d\d\/\d\d\nRS0001 XDA40\.08777777 \d\d:\d\d Sukses SN: SN-TERAKHIR$/)
   const cekAlt = await say('628222', 'CEK.628777777')
-  assert.match(cekAlt, new RegExp(`ID: ${id2}`))
+  assert.equal(cekAlt, cek1)
 
   // 4) Multi baris campuran (normal, bolak-balik, dan kode tidak ada)
   const batch = await say(
@@ -1124,7 +1109,7 @@ test('super admin nomor asing tetap ditolak', async () => {
 
 test('super admin: SESIBUAT wajib NOMORWA + admin beda dengan nomor bot', async () => {
   const noWa = await say('628111', 'SESIBUAT.toko4.628555')
-  assert.match(noWa, /SESIBUAT\.ID\.NOMORADMIN\.NOMORWA/)
+  assert.match(noWa, /SESIBUAT\.<id>\.<nomoradmin>\.<nomorwa>/)
 
   const same = await say('628111', 'SESIBUAT.toko4.628555123.628555123')
   assert.match(same, /tidak boleh sama/)
@@ -1426,12 +1411,12 @@ test('utilitas owner jalan di session tanpa agen owner (nomor pusat)', async () 
   sent.length = 0
   await h.message({ key: { remoteJid: '628111@s.whatsapp.net', fromMe: false }, message: { conversation: 'format' } })
   // session ini tak punya agen owner: perintah non-owner jatuh ke menu super admin
-  assert.match(last(), /\*Super admin\*/)
+  assert.match(last(), /^Topup Saldo:/)
 
   // perintah tak dikenal: tidak diam, menu super admin
   sent.length = 0
   await h.message({ key: { remoteJid: '628111@s.whatsapp.net', fromMe: false }, message: { conversation: 'apa ini' } })
-  assert.match(last(), /\*Super admin\*/)
+  assert.match(last(), /^Topup Saldo:/)
 })
 
 test('utilitas owner ditolak untuk mitra', async () => {
@@ -1447,6 +1432,162 @@ test('nomor yang didaftarkan tanpa 0/62 tetap ditemukan (kasus FUAD)', async () 
   assert.equal(sdb.findAgenByNohp('6285940800009')?.nama, 'Lama')
   assert.equal(sdb.findAgenByNohp('085940800009')?.nama, 'Lama')
   sdb.close()
+})
+
+test('PRD: DAFTAR/REG spasi, MARKUP, GP/UN, AWA/HWA/LIST, HAPUS, command lama ditolak', async () => {
+  sent.length = 0
+  await say('628111', 'DAFTAR.Budi Santoso.Jl Melati No 5.628701.1234')
+  const ack = sent.find((s) => s.jid === '628111@s.whatsapp.net')
+  assert.match(ack.text, /^Mitra baru: Budi Santoso \(RS\d+\) 08701 berhasil ditambahkan sebagai uplink Anda\.$/)
+  const budi = db.findAgenByNohp('628701')
+  assert.equal(budi.kota, 'Jl Melati No 5')
+  assert.equal(budi.markup, 0)
+  const welcome = sent.find((s) => s.jid === '628701@s.whatsapp.net')
+  assert.match(welcome.text, new RegExp(`Kode Agen anda adalah ${budi.kode}, PIN: 1234, Saldo sekarang 0`))
+  assert.equal(await say('628111', 'DAFTAR.X.Y.628702.9999'), 'PIN salah')
+
+  sent.length = 0
+  await say('628111', `REG.Siti Aminah.Jl Mawar 2.628702.750.1234`)
+  assert.match(sent.find((s) => s.jid === '628111@s.whatsapp.net').text, /^Mitra baru: Siti Aminah \(RS\d+\) 08702/)
+  const siti = db.findAgenByNohp('628702')
+  assert.equal(siti.markup, 750)
+
+  assert.match(await say('628111', `MARKUP.${budi.kode}.600.1234`), /Markup RS\d+ diubah menjadi 600\./)
+  assert.equal(db.findAgenByNohp('628701').markup, 600)
+  assert.equal(await say('628111', `MARKUP.${budi.kode}.600.9999`), 'PIN salah')
+
+  assert.equal(await say('628701', 'GP.9999.5678'), 'PIN salah')
+  assert.equal(await say('628701', 'GP.1234.5678'), 'PIN berhasil diganti.')
+  assert.equal(await say('628701', 'UN.Budi Baru.1234'), 'PIN salah')
+  assert.equal(await say('628701', 'UN.Budi Baru.5678'), 'Nama diubah menjadi "Budi Baru".')
+
+  assert.match(await say('628701', 'AWA.628703.5678'), /Nomor 08703 ditambahkan/)
+  assert.equal(await say('628701', 'LIST'), `LIST ${budi.kode}-Budi Baru:\n08701\n08703`)
+  assert.match(await say('628701', 'HWA.628703.5678'), /Nomor 08703 dihapus/)
+  assert.equal(await say('628701', 'HWA.628703.5678'), 'Nomor paralel tidak ditemukan')
+
+  assert.match(await say('628111', `HAPUS.${siti.kode}.1234`), /dihapus\./)
+  assert.equal(db.findAgenByNohp('628702'), undefined)
+  for (const cmd of ['MPN', 'LMPN', 'AKTIF', 'GPN', 'TNO', 'HNO', 'LNO', 'BTIKET', 'TSAL', 'MKP', 'CS', 'CS.halo']) {
+    assert.match(await say('628222', cmd), /^Format tdk dikenal\./, cmd)
+  }
+})
+
+test('PRD: ADD/TRANS/BATALTRANS penyewa, REK2, REK.tgl/LAP.tgl invalid dan valid', async () => {
+  const admin = db.findAgenByNohp('628111')
+  db.setSaldoKomisi(admin.id, 100000, admin.komisi)
+  await say('628111', 'DAFTAR.Transfer Target.Kota.628704.1234')
+  const tgt = db.findAgenByNohp('628704')
+  const tk = tgt.kode
+
+  assert.equal(await say('628111', `ADD.${tk}.1000.9999`), 'PIN salah')
+  assert.equal(await say('628111', 'ADD.ADM001.1000.1234'), 'Bukan downline Anda')
+  assert.match(await say('628111', `ADD.${tk}.0.1234`), /Nominal harus bilangan bulat > 0/)
+  sent.length = 0
+  await say('628111', `ADD.${tk}.10.000.1234`)
+  const addAck = sent.find((s) => s.jid === '628111@s.whatsapp.net')
+  assert.match(addAck.text, new RegExp(`Transfer 10\\.000 ke ${tk} berhasil\\. Saldo Anda: 90\\.000\\.`))
+  assert.equal(db.findAgenById(tgt.id).saldo, 10000)
+  assert.ok(sent.some((s) => s.jid === '628704@s.whatsapp.net' && /Saldo Anda bertambah 10\.000 dari ADM001/.test(s.text)))
+
+  sent.length = 0
+  await say('628111', `TRANS.${tk}.5.000.modal usaha.1234`)
+  assert.match(sent.find((s) => s.jid === '628111@s.whatsapp.net').text, new RegExp(`Transfer 5\\.000 ke ${tk} berhasil`))
+  assert.ok(sent.some((s) => s.jid === '628704@s.whatsapp.net' && /\(modal usaha\)/.test(s.text)))
+  assert.equal(db.findAgenById(tgt.id).saldo, 15000)
+
+  assert.match(await say('628111', `BATALTRANS.${tk}.5.000.1234`), /dibatalkan\. Saldo Anda: 90\.000\./)
+  assert.equal(db.findAgenById(tgt.id).saldo, 10000)
+  assert.equal(await say('628111', `BATALTRANS.${tk}.5.000.1234`), 'Transfer tidak ditemukan')
+
+  await say('628111', `ADD.${tk}.3.000.1234`)
+  const adminSaldo = db.findAgenById(admin.id).saldo
+  db.setSaldoKomisi(tgt.id, 0, db.findAgenById(tgt.id).komisi)
+  assert.match(await say('628111', `BATALTRANS.${tk}.3.000.1234`), new RegExp(`Saldo ${tk} tidak cukup`))
+  assert.equal(db.findAgenById(admin.id).saldo, adminSaldo)
+
+  const rek2 = await say('628704', 'REK2')
+  assert.match(rek2, /Transfer dari ADM001 \(modal usaha\) \+5\.000 saldo 15\.000/)
+  assert.doesNotMatch(rek2, /Beli /)
+
+  assert.match(await say('628111', 'REK.31-02-2026'), /^Tanggal tidak valid\. Gunakan format DD, DD-MM-YYYY, atau DD\/MM\/YYYY/)
+  assert.match(await say('628111', 'LAP.31-02-2026'), /^Tanggal tidak valid/)
+  assert.match(await say('628111', 'LAP.99'), /^Tanggal tidak valid/)
+  const w = new Date(Date.now() + 7 * 60 * 60 * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  const dd = p(w.getUTCDate())
+  const header = `Tgl. ${dd}/${p(w.getUTCMonth() + 1)}/${String(w.getUTCFullYear()).slice(-2)}`
+  const lap = await say('628222', `LAP.${dd}`)
+  assert.match(lap, new RegExp(`^${header.replace(/[.]/g, '\\.')}\\n`))
+  assert.match(lap, / Rp[\d.]+ @\d\d\/\d\d \d\d:\d\d:\d\d =(Sukses|Gagal)/)
+  assert.doesNotMatch(lap, /Omzet:|Modal:|Komisi|Level/)
+})
+
+test('PRD: SD/CEKMARKUP/CMP dan fallback MP > MP2 > umum, TUKAR sebagian', async () => {
+  await say('628111', 'DAFTAR.Cek Markup.Kota.628705.1234')
+  const t = db.findAgenByNohp('628705')
+  assert.match(await say('628111', `MARKUP.${t.kode}.400.1234`), /400/)
+  assert.match(await say('628111', `MP.${t.kode}.PULSA10=1200.1234`), /1\.200/)
+
+  const sd = await say('628111', `SD.${t.kode}`)
+  assert.equal(sd, `Downline Anda Cek Markup, ID ${t.kode}, Upline ADM001, Saldo 0`)
+  assert.doesNotMatch(sd, /Level/)
+  const cm = await say('628111', `CEKMARKUP.${t.kode}.1234`)
+  assert.match(cm, /Markup Umum: 400/)
+  assert.doesNotMatch(cm, /Level/)
+
+  const cmp = await say('628111', `CMP.${t.kode}.PULSA10.1234`)
+  assert.match(cmp, /Markup: 1\.200/)
+  assert.match(cmp, /Sumber: MP/)
+  assert.match(cmp, /Harga Upline: 9\.500/)
+  assert.match(cmp, /Harga Downline: 10\.700/)
+  assert.match(await say('628111', `CMP.${t.kode}.1234`), new RegExp(`Semua Markup\\n${t.kode} Cek Markup\\nPULSA10: 1\\.200`))
+
+  await say('628111', 'MP2.PULSA10=700.1234')
+  await say('628111', `DELMP.${t.kode}.PULSA10.1234`)
+  const fbMp2 = await say('628111', `CMP.${t.kode}.PULSA10.1234`)
+  assert.match(fbMp2, /Markup: 700/)
+  assert.match(fbMp2, /Sumber: MP2/)
+  assert.match(fbMp2, /Harga Downline: 10\.200/)
+
+  await say('628111', 'DELMP3.PULSA10.1234')
+  const fbUmum = await say('628111', `CMP.${t.kode}.PULSA10.1234`)
+  assert.match(fbUmum, /Markup: 400/)
+  assert.match(fbUmum, /Sumber: Markup Umum/)
+  assert.match(fbUmum, /Harga Downline: 9\.900/)
+  assert.match(await say('628111', `CMP.${t.kode}.1234`), /^Tidak ada data\. Saldo [\d.]+\.$/)
+
+  db.setSaldoKomisi(t.id, 0, 5000)
+  assert.equal(await say('628705', 'TUKAR.1.000.9999'), 'PIN salah')
+  assert.match(await say('628705', 'TUKAR.9.000.1234'), /Komisi Anda hanya 5\.000/)
+  assert.equal(db.findAgenById(t.id).komisi, 5000)
+  assert.equal(await say('628705', 'TUKAR.2.000.1234'), 'Sejumlah 2.000 telah ditambahkan ke saldo Anda.')
+  assert.equal(db.findAgenById(t.id).saldo, 2000)
+  assert.equal(db.findAgenById(t.id).komisi, 3000)
+  assert.equal(await say('628705', 'TUKAR'), 'Sejumlah 3.000 telah ditambahkan ke saldo Anda.')
+  assert.equal(db.findAgenById(t.id).saldo, 5000)
+  assert.equal(db.findAgenById(t.id).komisi, 0)
+})
+
+test('PRD: LAPPUSAT jalan untuk owner, LAPICS lama dihapus, non-owner ditolak', async () => {
+  const out = await say('628111', 'LAPPUSAT')
+  assert.match(out, /^\*Laporan Bot hari ini /)
+  assert.match(out, /Belum ada transaksi di rentang ini\.|Per akun/)
+  assert.match(await say('628111', 'LAPPUSAT.BULAN'), /^\*Laporan Bot \d{4}-\d{2}/)
+  assert.match(await say('628222', 'LAPICS'), /^Format tdk dikenal\./)
+  assert.match(await say('628222', 'LAPPUSAT'), /^Format tdk dikenal\./)
+})
+
+test('PRD: balasan command utama tanpa teks ICS', async () => {
+  const cmds = ['SAL', 'FORMAT', 'FORMAT2', 'FORMAT3', 'FORMAT4', 'FORMAT5', 'FORMAT6', 'FORMAT7', 'FORMAT8', 'FORMAT9', 'FORMAT10', 'LPRDK', 'LAP', 'REK', 'REK2', 'LIST', 'CEK.089999', 'TIKET', 'QRIS', 'LAPPUSAT']
+  for (const c of cmds) {
+    const r = await say('628111', c)
+    assert.doesNotMatch(r ?? '', /ICS/, c)
+  }
+  for (const c of ['SAL', 'CH.PULSA10', 'LAP', 'REK', 'TIKET.50000', 'QRIS.50000']) {
+    const r = await say('628222', c)
+    assert.doesNotMatch(r ?? '', /ICS/, c)
+  }
 })
 
 after(() => {
