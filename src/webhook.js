@@ -222,15 +222,44 @@ export function notifyDeposit(logger, db, r) {
   const icsDb = getIcsDb(config.icsUsersPath)
   const u = icsDb.findByIcsUserId?.(t?.ics_user_id)
   if (u?.wa_nohp) {
-    const text = ok
-      ? a
+    if (ok && !a) {
+      // Deposit uplink: saldo ada di ICS, jadi ambil dulu untuk rincian saldo.
+      void sendUplinkDeposit(client, u, r)
+    } else {
+      const text = ok
         ? `Deposit ${t.refid} masuk ${formatRupiah(r.credit)} dari mitra ${a.kode} ${a.nama} (layer ${layer}). Saldo bot mitra bertambah.`
-        : `Deposit ${t.refid} masuk ${formatRupiah(r.credit)}. Saldo Anda bertambah (layer 0).`
-      : a
-        ? `Deposit ${t.refid} GAGAL. Mitra: ${a.kode} ${a.nama} ${displayNohp(a.nohp)} (layer ${layer}).`
-        : `Deposit ${t.refid} gagal (layer 0).`
-    client.message.send(toJid(u.wa_nohp), text).catch(() => {})
+        : a
+          ? `Deposit ${t.refid} GAGAL. Mitra: ${a.kode} ${a.nama} ${displayNohp(a.nohp)} (layer ${layer}).`
+          : `Deposit ${t.refid} gagal (layer 0).`
+      client.message.send(toJid(u.wa_nohp), text).catch(() => {})
+    }
   }
+}
+
+// Uplink deposit: samakan bentuknya dengan notifikasi TDEP kubu penyewa.
+// Saldo ICS diambil dari profile; bila gagal, cukup nominal + waktu.
+async function sendUplinkDeposit(client, u, r) {
+  const t = r.ticket
+  let saldo = null
+  const token = u?.token_ref ? decryptToken(u.token_ref) : ''
+  if (token) {
+    try {
+      const res = await ics.bot.profile(config.icsBaseUrl, token)
+      const d = res?.data ?? res ?? {}
+      const n = Number(d.balance ?? d.saldo)
+      if (Number.isFinite(n)) saldo = n
+    } catch {
+      // best-effort: tanpa saldo, notifikasi tetap dikirim
+    }
+  }
+  const { tanggal, jam } = wibStamp()
+  const bank = t?.bank_name || t?.method || 'BANK'
+  const lines = [`Saldo Anda ditambahkan Rp. ${formatRupiah(r.credit)} (Tiket deposit ${bank}).`]
+  if (saldo != null && saldo >= r.credit) {
+    lines.push(`Total Saldo ${formatRupiah(saldo - r.credit)} + ${formatRupiah(r.credit)} = ${formatRupiah(saldo)}.`)
+  }
+  lines.push(`${tanggal} ${jam}`)
+  client.message.send(toJid(u.wa_nohp), lines.join('\n')).catch(() => {})
 }
 
 export function handleBotWebhook(logger, { raw, signature }) {
