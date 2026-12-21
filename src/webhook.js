@@ -189,6 +189,15 @@ export function handleBotDepositWebhook(logger, { raw, secret }) {
   }
 }
 
+function wibStamp(date = new Date()) {
+  const d = new Date(date.getTime() + 7 * 60 * 60 * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  return {
+    tanggal: `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}`,
+    jam: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`,
+  }
+}
+
 export function notifyDeposit(logger, db, r) {
   const client = globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
   if (!client) return
@@ -199,7 +208,14 @@ export function notifyDeposit(logger, db, r) {
   // tahu mitra mana yang deposit dan di level berapa.
   const layer = a ? Math.max(0, db.chain(a.id).length - 1) : null
   if (a?.nohp) {
-    const text = ok ? `Deposit masuk ${formatRupiah(r.credit)}, saldo Anda bertambah.` : `Deposit ${t?.refid} gagal.`
+    // Format sama dengan notifikasi TDEP kubu penyewa (saldo sebelum + kredit + waktu).
+    const { tanggal, jam } = wibStamp()
+    const bank = t?.bank_name || t?.method || 'BANK'
+    const text = ok
+      ? `Saldo Anda ditambahkan Rp. ${formatRupiah(r.credit)} (Tiket deposit ${bank}).\n` +
+        `Total Saldo ${formatRupiah(a.saldo - r.credit)} + ${formatRupiah(r.credit)} = ${formatRupiah(a.saldo)}.\n` +
+        `${tanggal} ${jam}`
+      : `Deposit ${t?.refid} gagal.`
     client.message.send(toJid(a.nohp), text).catch(() => {})
   }
   // Uplink: deposit bot tanpa agen → saldo ICS U bertambah, bukan saldo bot.
