@@ -186,7 +186,7 @@ Baris registry `Bootstrap (QR)` (admin & nomor bot kosong) **diadopsi**, bukan d
 
 Begitu sesi pertama kali connect — sesi baru maupun resume — bot mengirim prompt ke **nomor admin**:
 
-1. Selama belum ada key valid: setiap pesan admin dijawab prompt API key (tanpa batas waktu). Hanya `format`/`all`/`menu`/`help`/`CS` yang dilayani; perintah uang terkunci.
+1. Selama belum ada key valid: setiap pesan admin dijawab prompt API key (tanpa batas waktu). Hanya `format`/`format1`-`format10`/`all`/`menu`/`help`/`K` yang dilayani; perintah uang terkunci.
 2. Admin kirim `APIKEY.<KEY>` (atau paste key hex 64 karakter langsung). Key **diuji dulu** ke `GET /api/reseller/products` — kalau ICS menolak, key tidak disimpan dan prompt diulang.
 3. Key valid → tersimpan di DB sesi (`settings.ics_apikey`) + produk langsung tersinkron; bot mengirim **URL webhook** sesi.
 4. Salin URL itu ke dashboard ICS → Webhook. Katalog produk selanjutnya otomatis tersinkron lewat cache TTL (`CH`/`BELI`) dan cron berkala (`SYNC_INTERVAL_MIN`).
@@ -195,65 +195,99 @@ Begitu sesi pertama kali connect — sesi baru maupun resume — bot mengirim pr
 
 ## Perintah
 
-Semua perintah case-insensitive, argumen dipisah `.` atau spasi. Tanpa `COMMAND_PREFIX`, teks apa pun dianggap perintah; teks tak dikenal diabaikan untuk mitra, dan dibalas menu super admin untuk owner.
+Semua perintah case-insensitive. Field dipisah titik (`.`); spasi di dalam field (nama, alamat, keterangan) aman; nominal boleh pakai titik ribuan (`10.000`); `K.<pesan>` mengambil seluruh sisa teks setelah titik pertama apa adanya. Order shorthand spasi (`KODE TUJUAN`, `TUJUAN KODE`, multi baris, multi nomor) tetap jalan. Tanpa `COMMAND_PREFIX`, teks apa pun dianggap perintah; teks tak dikenal dibalas saran format (`Ketik FORMAT`).
 
-### Mitra & uplink
+Menu dua kubu: `FORMAT` sampai `FORMAT8` sama untuk fungsi yang sama (FORMAT2 beda blok deposit), `FORMAT9` hanya admin sesi kubu penyewa, `FORMAT10` hanya owner pusat/super admin. Placeholder memakai huruf kecil di dalam `<...>`.
 
-| Perintah | Format | Keterangan |
-|---|---|---|
-| `SAL` | `SAL` | Saldo, komisi, dalam proses, terpakai hari ini |
-| `CH` | `CH.KODE` / `CH.PREFIX.HAL` | Harga produk tunggal atau daftar harga per prefix kode/kategori dengan paginasi (contoh: `CH.XDA.1`) |
-| `BELI` / langsung | `KODE.TUJUAN[.PIN]` / `TUJUAN.KODE` / multi baris / `BELI.KODE.TUJUAN[.PIN]` | Order ke ICS (bisa tanpa `BELI`, tanpa PIN, bolak-balik, multi baris/nomor); saldo ditahan, status `proses` sampai webhook/cron |
-| `CEK` | `CEK` / `CEK.TUJUAN` | Daftar pending sendiri / detail transaksi paling terakhir untuk nomor tujuan tsb (juga dukung `CEK.IDTRX`) |
-| `REK` | `REK` | 15 mutasi saldo & komisi terakhir |
-| `TUKAR` | `TUKAR` | Pindahkan komisi ke saldo |
-| `TIKET` | `TIKET.NOMINAL.PIN` / `TIKET.IDDEPOSIT` | Buat tiket deposit + kode unik 3 digit, ID pendek `D0001`. `TIKET` tanpa arg = tampilkan ulang tiket pending; `TIKET.D0001` = status tiket itu (pending/sukses/batal) |
-| `BTL` | `BTL.IDDEPOSIT.PIN` | Batalkan tiket deposit sendiri yang masih `pending` |
-| `DAFTAR` | `DAFTAR.NAMA.KOTA.NOHP.MARKUP.PIN` | Tambah downline (senior = pengirim) |
-| `LDL` | `LDL` | Daftar downline langsung |
-| `MP` | `MP.KODE.MARKUP.PIN` | Ubah markup downline |
-| `NA` / `AKTIF` / `HAPUS` | `NA.KODE.PIN` dst | Nonaktifkan / aktifkan / hapus downline |
-| `GPN` | `GPN.KODE.PINBARU.PIN` | Reset PIN downline (mitra lupa PIN) — PIN baru dikirim ke WA downline |
-| `TNO` / `HNO` / `LNO` | `TNO.NOHP.PIN` dst | Kelola nomor paralel (beberapa WA satu akun) |
-| `GP` | `GP.PINBARU.PINLAMA` | Ganti PIN |
-| `UN` | `UN.NAMA.PIN` | Ubah nama |
-| `CS` | `CS.PESAN` / `CS.<IDDEPOSIT>` | Teruskan pesan ke admin session (bisa dengan gambar). Pesan apa pun yang memuat ID tiket (`D0001`) dianggap konfirmasi transfer: admin dapat status tiket + bukti gambar |
-| `LAP` | `LAP[HARI\|MINGGU\|BULAN\|YYYY-MM-DD\|DD\|DD-MM-YYYY\|YYYY-MM\|MM-YYYY]` | Admin: seluruh session. Uplink: jaringannya. Mitra: dirinya. `LAP.22` = tgl 22 bulan ini, `LAP.2026-03` = Maret penuh |
-
-### Admin session
+### Perintah bersama (kedua kubu)
 
 | Perintah | Format | Keterangan |
 |---|---|---|
-| `APIKEY` | `APIKEY.KEY` | Simpan API key ICS (validasi dulu), balas URL webhook |
-| `TSAL` | `TSAL.NOHP.NOMINAL.PIN` | Tambah saldo mitra berdasarkan nomor HP (termasuk nomor paralel) + catat mutasi & kirim notifikasi |
-| `KSAL` | `KSAL.NOHP.NOMINAL.PIN` | Kurangi saldo mitra berdasarkan nomor HP (cek saldo cukup, tidak boleh minus) + catat mutasi & kirim notifikasi |
+| `SAL` | `SAL` / `SAL.pin` | Saldo, komisi, dalam proses, terpakai hari ini. Uplink pusat: saldo dari API + komisi tersedia |
+| `CH` | `CH.<awalan produk>` | Daftar harga per awalan kode/kategori (urut termurah) |
+| `BELI` / langsung | `KODE.TUJUAN[.PIN]` / `TUJUAN.KODE` / multi baris / `BELI.KODE.TUJUAN[.PIN]` | Order ke supplier (bisa tanpa `BELI`, tanpa PIN, bolak-balik, multi baris/nomor); saldo ditahan, status `proses` sampai webhook/cron |
+| `CEK` | `CEK.<nomor>` | Dua baris: `@<dd/mm/yy>` lalu `<kodeAgen> <produk>.<tujuan> <hh:mm> <Status> SN: <sn>` (WIB). Transaksi terakhir milik pengirim untuk nomor itu. Tidak ada: `Transaksi tidak ditemukan` |
+| `K` | `K.<pesan>` | Teruskan komplain: kubu pusat ke semua nomor `OWNERS`, kubu penyewa ke admin sesi. Sisa teks mentah setelah titik pertama. Di penyewa, ID tiket (`D0001`) dideteksi dan statusnya disertakan ke admin |
+| `DAFTAR` | `DAFTAR.<nama>.<alamat>.<nohp>.<pin>` | Daftar downline langsung dengan markup umum 0; PIN = PIN pembuat; agen baru dapat PIN `1234` + sambutan |
+| `REG` | `REG.<nama>.<alamat>.<nohp>.<markup>.<pin>` | Sama seperti `DAFTAR` dengan markup umum sesuai input |
+| `SD` | `SD.<kodeRS>` | Nama, kode, upline, saldo downline langsung (tanpa baris Level) |
+| `LDL` / `LDL.<kodeRS>` | `LDL` | Daftar downline langsung / sub-downline milik kodeRS |
+| `MARKUP` | `MARKUP.<kodeRS>.<markup>.<pin>` | Ubah markup umum downline langsung |
+| `MP` | `MP.<kodeRS>.<produk>=<markup>.<pin>` | Setel markup produk untuk satu downline langsung (menang atas MP2 dan umum) |
+| `MP2` | `MP2.<produk>=<markup>.<pin>` | Setel markup produk untuk semua downline langsung + downline baru |
+| `DELMP` / `DELMP2` / `DELMP3` | `DELMP.<kodeRS>.<produk>.<pin>` / `DELMP2.<kodeRS>.<pin>` / `DELMP3.<produk>.<pin>` | Hapus MP / hapus markup umum downline / hapus MP2; harga fallback otomatis MP > MP2 > umum |
+| `ADD` | `ADD.<kodeRS>.<jmlh>.<pin>` | Transfer saldo ke downline langsung (atomik) |
+| `TRANS` | `TRANS.<kodeRS>.<jmlh>.<keterangan>.<pin>` | Transfer saldo + keterangan (keterangan boleh berspasi) |
+| `BATALTRANS` | `BATALTRANS.<kodeRS>.<jmlh>.<pin>` | Batalkan transfer terakhir oleh pengirim asal dengan nominal sama; ditolak jika saldo penerima kurang. Di kubu pusat uplink ditolak (tanpa saldo bot) |
+| `LAP` | `LAP` | Transaksi 6 jam terakhir sesuai cakupan role (admin sesi: seluruh sesi; uplink pusat: jaringan; downline: diri + turunan) |
+| `LAP.<tgl>` | `LAP.17` / `LAP.17-12-2026` / `LAP.17/12/2026` | Satu hari penuh WIB, header `Tgl. <dd/mm/yy>`. Tanggal invalid ditolak dengan panduan format |
+| `REK` / `REK.<tgl>` | `REK` / `REK.17-12-2026` | Mutasi saldo lengkap / per tanggal (baris `DD/MM HH.mm <keterangan> ±nominal saldo <saldo>` + `Saldo akhir ...`). Uplink pusat: format lama Beli/Refund + Deposit dengan filter tanggal |
+| `REK2` | `REK2` | Hanya mutasi manual (`TOPUP`/`KSAL`), tiket deposit, dan transfer; transaksi produk tidak masuk |
+| `TUKAR` / `TUKAR.<jmlh>.<pin>` | `TUKAR` | Tukar semua / sebagian komisi. Uplink pusat: ikut minimum + fee yang berlaku. Downline: tanpa minimum. Admin sesi penyewa ditolak |
+| `CEKMARKUP` | `CEKMARKUP.<kodeRS>.<pin>` | Markup umum downline langsung (tanpa baris Level) |
+| `CMP` | `CMP.<kodeRS>.<produk>.<pin>` / `CMP.<kodeRS>.<pin>` | Markup efektif + sumber + harga upline + harga downline / daftar semua MP. Data kosong: `Tidak ada data. Saldo <saldo pengirim>.` |
+| `A` / `NA` | `A.<kodeRS>.<pin>` / `NA.<kodeRS>.<pin>` | Aktifkan / nonaktifkan downline langsung |
+| `HAPUS` | `HAPUS.<kodeRS>.<pin>` | Hapus downline langsung (ditolak jika masih punya downline) |
+| `RPIN` | `RPIN.<kodeRS>.<pin>` | Reset PIN downline ke `1234`; PIN di akhir adalah PIN pengirim; target diberi tahu |
+| `UN` | `UN.<nama>.<pin>` | Ubah nama akun sendiri (pusat: uplink di data akun ICS atau downline di data agen) |
+| `GP` | `GP.<pinlama>.<pinbaru>` | Ganti PIN akun sendiri (pusat berlaku juga untuk uplink) |
+| `AWA` / `HWA` | `AWA.<nomor>.<pin>` / `HWA.<nomor>.<pin>` | Tambah / hapus nomor pengirim paralel |
+| `LIST` | `LIST` | `LIST <kode>-<nama>:` lalu nomor utama + nomor paralel satu per baris, format lokal `08...`, tanpa PIN |
+
+Aturan markup: harga per edge memilih satu markup dengan prioritas `MP` > `MP2` > markup umum (tidak dijumlah untuk edge yang sama); markup antar level rantai dijumlahkan. Komisi tiap level mengikuti markup edge masing-masing. `root.markup` dan `produk.markup` lama tidak lagi memengaruhi harga penyewa. Kode agen tidak berubah: `ADM001` untuk root/admin sesi, `RS0001` untuk mitra.
+
+### Deposit
+
+| Kubu | Perintah | Keterangan |
+|---|---|---|
+| Pusat | `TIKET.<jmlh>.<bank>` | Buat tiket transfer bank via API pusat (tanpa PIN) |
+| Pusat | `TIKET.<id>` | Status tiket berdasarkan `refid` pusat (argumen bukan nominal / mengandung huruf) |
+| Pusat | `BATAL.TIKET` / `BATAL.TIKET.<id>` | Batalkan tiket pending tanpa PIN |
+| Penyewa | `TIKET.<jmlh>` | Buat tiket transfer bank lokal (tanpa PIN), ID pendek `D0001` + kode unik 3 digit |
+| Penyewa | `QRIS.<jmlh>` | Buat tiket QRIS (tanpa PIN); ditolak jika admin belum mengatur gambar QRIS |
+| Penyewa | `TIKET` / `TIKET.<id>` | Tampilkan format/pending / status tiket (`TIKET.D0001`) |
+| Penyewa | `BATAL.TIKET` / `BATAL.TIKET.<id>` | Batalkan tiket pending tanpa PIN |
+
+Kubu pusat tidak menawarkan QRIS; konfirmasi deposit otomatis lewat webhook/rekonsiliasi pusat. Balasan sukses tiket pusat mengikuti gaya penyewa (Tanggal, Silahkan Transfer, rekening, A.N, keterangan saldo bertambah otomatis, masa berlaku). Command lama `BTL`, `BTIKET`, `CS`, `CS.<pesan>` dihapus.
+
+### Admin session (FORMAT9, khusus kubu penyewa)
+
+| Perintah | Format | Keterangan |
+|---|---|---|
+| `TOPUP` | `TOPUP.<kodeRS>.<jmlh>.<pin>` | Tambah saldo agen dalam jaringan sesi; wajib PIN admin; saldo admin tetap; tercatat di `REK2` |
+| `KSAL` | `KSAL.<kodeRS>.<jmlh>.<pin>` | Kurangi saldo agen dalam jaringan sesi; wajib PIN admin; saldo target tidak boleh negatif; tercatat di `REK2` |
+| `APIKEY` | `APIKEY.<key>` | Simpan API key supplier (validasi dulu), balas URL webhook |
 | `LPRDK` | `LPRDK` | Daftar produk + modal + markup + status supplier |
-| `MKP` | `MKP.NOMINAL` / `MKP.KODE.NOMINAL` | Markup general (fallback) / per produk (menimpa general) |
-| `TPAY` | `TPAY.BANK.NO.A/N` | Tambah/ubah rekening deposit (banyak bank = baris berbeda di tiket) |
-| `HPAY` | `HPAY.BANK` | Hapus rekening deposit |
-| `TDEP` | `TDEP.IDDEPOSIT.PIN` | Konfirmasi tiket deposit lunas → saldo mitra bertambah + notifikasi |
-| `TLIST` | `TLIST` | Daftar semua tiket deposit pending (kode, mitra, nominal, kode unik, rekening, waktu) untuk dicocokkan dengan mutasi |
+| `TPAY` | `TPAY.<bank>.<no>.<a/n>` | Tambah/ubah rekening deposit (banyak bank = baris berbeda di tiket) |
+| `HPAY` | `HPAY.<bank>` | Hapus rekening deposit |
+| `TQRIS` / `HQRIS` | `TQRIS` / `HQRIS` | Simpan (kirim gambar) / hapus gambar QRIS |
+| `TLIST` | `TLIST` | Daftar tiket deposit pending (kode, mitra, nominal, kode unik, rekening, waktu) |
+| `TDEP` | `TDEP.<id>.<pin>` | Konfirmasi tiket deposit lunas → saldo mitra bertambah + notifikasi |
 
-### Super admin (OWNERS)
+### Owner pusat & super admin (FORMAT10, khusus `OWNERS`)
 
 | Perintah | Format | Fungsi |
 |---|---|---|
+| `TOPUP` | `TOPUP.<kodeRS>.<jmlh>` | Tambah saldo agen dalam jaringan sesi pusat, tanpa PIN; saldo owner tetap; tercatat di `REK2` |
+| `WD` / `WD.MIN.<n>` / `WD.FEE.<n>` | `WD` | Lihat / ubah setting minimum dan fee tukar komisi uplink |
+| `LAPPUSAT` | `LAPPUSAT.<periode>` | Laporan bot pusat per periode (`HARI`/`BULAN`/`MINGGU`, `DD`, `YYYY-MM`, `MM-YYYY`, `YYYY-MM-DD`, `DD-MM-YYYY`, `DD/MM/YYYY`; kosong = hari ini). Rekap per akun + per downline. Juga dikirim otomatis ke semua `OWNERS` tiap tanggal 1 pukul 00.00 WIB untuk bulan lalu |
 | `SESI` | `SESI` | Daftar session terdaftar + nomor WA + status |
-| `SESIBUAT` | `SESIBUAT.ID.NOMORADMIN.NOMORWA[LABEL]` | Daftarkan session, seed admin, **langsung connect + minta kode pairing**; mengadopsi baris bootstrap |
-| `SESION` / `SESIOFF` | `SESION.ID` | Nyala/matikan session (connect/disconnect tanpa restart proses). Sesi utama (owner) tidak boleh dinonaktifkan |
-| `SESIHAPUS` | `SESIHAPUS.ID` | **Permanen**: stop + hapus baris registry + DB sesi + kredensial WA. Sesi utama (owner) dilindungi dan tidak boleh dihapus |
-| `LAPTRX` | `LAPTRX.ID[HARI\|BULAN\|YYYY-MM-DD]` | Transaksi session mana pun |
+| `SESIBUAT` | `SESIBUAT.<id>.<nomoradmin>.<nomorwa>.<label>` | Daftarkan session, seed admin, langsung connect + minta kode pairing; mengadopsi baris bootstrap |
+| `SESION` / `SESIOFF` | `SESION.<id>` / `SESIOFF.<id>` | Nyala/matikan session (connect/disconnect tanpa restart proses). Sesi utama (owner) tidak boleh dinonaktifkan |
+| `SESIHAPUS` | `SESIHAPUS.<id>` | Permanen: stop + hapus baris registry + DB sesi + kredensial WA. Sesi utama (owner) dilindungi |
+| `LAPTRX` | `LAPTRX.<id>.<periode>` | Transaksi session mana pun |
 | `STATUS` | `STATUS` | Uptime proses & OS, RSS/heap, RAM sistem, versi Node |
-| `SESSIONS` | `SESSIONS` | Daftar session + status live (🟢 live / 🟡 on / ⚪ off) |
-| `RESTART` | `RESTART.ID` | Connect ulang session; kode pairing baru dikirim kalau perlu |
+| `SESSIONS` | `SESSIONS` | Daftar session + status live |
+| `RESTART` | `RESTART.<id>` | Connect ulang session; kode pairing baru dikirim kalau perlu |
 | `ENV` | `ENV` | Ringkasan config aktif (nilai sensitif dimasking) |
 | `CMD` | `CMD` | Semua perintah terdaftar |
+| `WEBREPORT` | `WEBREPORT` | Link web report owner (saat ini dinonaktifkan sementara) |
 
-Perintah owner bekerja dari **semua** sesi yang hidup — tidak butuh baris agen di DB sesi tersebut.
+Perintah owner bekerja dari **semua** sesi yang hidup dan tidak diblokir routing uplink/downline. Nomor `OWNERS` bisa berperan ganda: owner pusat, admin sesi penyewa, owner penyewa, dan uplink pusat lewat OAuth.
 
 ### Menu
 
-`format` / `all` menambahkan section sesuai peran: **KHUSUS ADMIN** untuk admin session, **KHUSUS SUPER ADMIN** untuk `OWNERS`, **TRANSAKSI** (`CEK`, `REK`, `BTL`) untuk mitra. `format1`–`format4` selalu verbatim. `PRDK` & `SYNC` dihapus — katalog otomatis sinkron dari ICS (cron + cache TTL).
+`FORMAT` / `FORMAT1` sampai `FORMAT10` menampilkan grup menu sesuai kubu dan role. Footer `FORMAT8` bersyarat: `lanjut FORMAT9` untuk admin sesi penyewa, `lanjut FORMAT10` untuk owner pusat, keduanya untuk owner yang juga admin. `PRDK` & `SYNC` dihapus — katalog otomatis sinkron (cron + cache TTL). `LAPICS` sudah diganti `LAPPUSAT`; tidak ada balasan bot yang memuat teks "ICS".
 
 ## Alur transaksi (supplier ICS, async dua fase)
 
@@ -274,11 +308,12 @@ mitra: BELI.PULSA10.0812xxxx
 ```
 
 - Penyelesaian **selalu** lewat `src/orders.js:finalize()` — idempoten: `sukses` kedua diabaikan, baris terminal (`sukses`/`gagal`/`batal`) mengabaikan webhook telat.
-- **Deposit via tiket** (`src/commands/deposit.js`): mitra `TIKET.NOMINAL.PIN` → tiket dengan **ID pendek `D0001`** dan **kode unik 3 digit** (total transfer = nominal + kode unik, pembeda antar transfer). Rekening tujuan diatur admin via `TPAY.BANK.NO.A/N` (tambah, bisa banyak bank) dan dihapus via `HPAY.BANK`. Mitra membatalkan dengan `BTL.IDDEPOSIT.PIN`; admin mengonfirmasi lunas dengan `TDEP.IDDEPOSIT.PIN` → saldo bertambah, mutasi tercatat, notifikasi ke mitra. Satu tiket pending per mitra. Tiket menyertakan instruksi konfirmasi — mitra kirim pesan `CS` yang memuat ID tiket (mis. `CS D0001 sudah transfer`, boleh disertai gambar bukti), bot meneruskan ke admin beserta status tiket dan gambar buktinya.
-- **Tidak ada pembatalan order**: order yang sudah `proses` hanya berakhir lewat webhook/poller (`sukses`/`gagal`). `BTL` hanya untuk tiket deposit, bukan order.
+- **Deposit kubu penyewa** (`src/commands/deposit.js`): mitra `TIKET.<jmlh>` atau `QRIS.<jmlh>` tanpa PIN → tiket lokal dengan **ID pendek `D0001`** dan **kode unik 3 digit** (total transfer = nominal + kode unik). Rekening diatur admin via `TPAY.<bank>.<no>.<a/n>`, dihapus via `HPAY.<bank>`, gambar QRIS via `TQRIS`/`HQRIS`. Mitra membatalkan dengan `BATAL.TIKET` / `BATAL.TIKET.<id>` (tanpa PIN); admin mengonfirmasi lunas dengan `TDEP.<id>.<pin>` → saldo bertambah, mutasi tercatat, notifikasi ke mitra. Satu tiket pending per mitra. Instruksi tiket memakai `Ketik K.<pesan>`; pesan `K` yang memuat ID tiket (mis. `D0001`) diteruskan ke admin beserta status tiket.
+- **Deposit kubu pusat**: `TIKET.<jmlh>.<bank>` membuat tiket lewat API pusat, `TIKET.<id>` mengecek status berdasarkan `refid` pusat, `BATAL.TIKET` / `BATAL.TIKET.<id>` membatalkan tiket pending tanpa PIN. Konfirmasi sukses otomatis lewat webhook/rekonsiliasi pusat. Tidak ada QRIS.
+- **Tidak ada pembatalan order**: order yang sudah `proses` hanya berakhir lewat webhook/poller (`sukses`/`gagal`). `BATAL.TIKET` hanya untuk tiket deposit, bukan order.
 - **Anti order ganda per tujuan**: selama masih ada transaksi `proses` ke nomor tujuan yang sama (dinormalisasi `08…`/`628…`), order berikutnya ditolak lokal (`GAGAL. Tujuan masih diproses (ID)`) — tidak ada potong saldo, tidak ada POST ke supplier. Ini menahan retry transport WhatsApp maupun tap ganda. Tujuan lain tetap jalan.
-- Komisi dibayar **hanya** saat `sukses`, sesuai snapshot saat order (markup diubah belakangan tidak memengaruhi trx lama). Admin **tidak memakai sistem komisi**: seluruh margin admin (`MKP` general/per-produk + markup yang dipasang admin pada reseller langsungnya) langsung masuk ke **Profit Admin** (`markup_admin`), sedangkan tiap markup pada level di bawahnya masuk sebagai **komisi** uplink masing-masing tanpa batas kedalaman (`Omzet = Modal + Profit Admin + Komisi Jaringan`).
-- Harga efektif mitra = `produk.harga_modal` (harga ICS) + markup admin (`MKP` per produk jika ada, else general) + total markup sepanjang jalur uplink→mitra (`WITH RECURSIVE`).
+- Komisi dibayar **hanya** saat `sukses`, sesuai snapshot saat order (markup diubah belakangan tidak memengaruhi trx lama). Admin **tidak memakai sistem komisi**: seluruh markup edge milik admin (`MARKUP` umum + `MP`/`MP2` yang dipasang admin ke downline langsungnya) masuk ke **Profit Admin** (`markup_admin`), sedangkan tiap markup pada level di bawahnya masuk sebagai **komisi** uplink masing-masing tanpa batas kedalaman (`Omzet = Modal + Profit Admin + Komisi Jaringan`).
+- Harga efektif = `produk.harga_modal` (harga supplier) + jumlah markup tiap edge sepanjang rantai. Tiap edge memilih satu nilai dengan prioritas `MP` > `MP2` > markup umum. `root.markup` dan `produk.markup` lama tidak dipakai lagi.
 - Buyer dinotifikasi via nomor tersimpan di `agen`; client offline hanya di-log — state tetap benar, `SAL`/`CEK` menunjukkan kebenarannya.
 - **Format balasan seragam**: Respon transaksi (awal, batch, maupun webhook/poller) mengikuti format standar:
   `<Nama Produk> <KODE>.<TUJUAN> <STATUS>. <Keterangan/SN> Sal <saldo> @HH:MM`
@@ -289,8 +324,8 @@ mitra: BELI.PULSA10.0812xxxx
 
 | Peran | Siapa | Hak |
 |---|---|---|
-| **Super admin** | nomor di `OWNERS` | Kelola session, lihat transaksi semua session, status server. Tidak butuh jadi mitra. |
-| **Admin session** | root di DB sesi (`senior_id IS NULL`), didaftarkan via `SESIBUAT` | Markup (general + per produk), produk, downline, `LAP` seluruh session-nya, menerima `CS` |
+| **Super admin** | nomor di `OWNERS` | Kelola session, lihat transaksi semua session, status server, `LAPPUSAT`, `TOPUP` tanpa PIN. Tidak butuh jadi mitra. |
+| **Admin session** | root di DB sesi (`senior_id IS NULL`), didaftarkan via `SESIBUAT` | Markup (`MARKUP`/`MP`/`MP2`), produk, downline, `LAP` seluruh session-nya, `TOPUP`/`KSAL` dengan PIN, menerima `K` |
 | **Uplink** | anak langsung admin | Transaksi + `LAP` jaringannya sendiri |
 | **Mitra** | downline | Transaksi, kelola downline-nya sendiri |
 
@@ -298,7 +333,7 @@ mitra: BELI.PULSA10.0812xxxx
 - **DB terpisah per session** (`.data/sessions/<id>.sqlite`): tabel `agen`, `agen_nomor`, `produk`, `transaksi`, `mutasi`, `deposit`, `settings`. Tidak ada data yang bocor antar admin.
 - **Registry** `.data/sessions/_registry.sqlite`: id, label, admin, nomor WA, status. Semua sesi di registry otomatis di-connect saat start.
 - **Kredensial WA** `.auth/state.sqlite` satu file untuk semua session, dipisah per `sessionId`.
-- Nomor paralel (`TNO`) membuat beberapa JID diakui sebagai mitra yang sama.
+- Nomor paralel (`AWA`/`HWA`/`LIST`) membuat beberapa JID diakui sebagai mitra yang sama.
 - Mitra nonaktif hanya bisa `SAL`/`format`/`all`/`menu`/`help` sampai diaktifkan ulang uplink.
 
 ## Penyesuaian
@@ -398,25 +433,33 @@ src/reportcode.js           kode 8 karakter + URL report per user (SAL/LAP)
 web/report.html             UI dashboard report (tanpa build step)
 src/commands/registry.js    command map
 src/commands/demo.js        ping / menu / help
-src/commands/ppob.js        menu format/format1-4 verbatim + section per peran
-src/commands/ppob-core.js   SAL/CH/DAFTAR/LDL/MP/TUKAR/dll
-src/commands/deposit.js      TIKET/TPAY/HPAY/TDEP/TLIST/BTL — tiket deposit + id pendek + kode unik + konfirmasi admin
-src/commands/supplier.js    BELI/CEK/REK/APIKEY
-src/catalog.js              cache TTL + single-flight refresh (CH/BELI) + cron auto-sync ICS
+src/menus.js                teks FORMAT1-10 bersama kedua kubu + footer bersyarat
+src/commands/ppob.js        command menu FORMAT + guard role FORMAT9/FORMAT10
+src/commands/ppob-core.js   SAL/CH/DAFTAR/REG/LDL/SD/MARKUP/MP/MP2/DELMP*/ADD/TRANS/BATALTRANS/TOPUP/KSAL/TUKAR/A/NA/RPIN/HAPUS/UN/GP/AWA/HWA/LIST/K/CMP
+src/commands/deposit.js     TIKET/QRIS/BATAL.TIKET/TPAY/HPAY/TDEP/TLIST/TQRIS/HQRIS — tiket deposit lokal
+src/commands/supplier.js    BELI/CEK/REK/REK2/APIKEY
+src/icsuser/commands.js     command kubu pusat (uplink/downline/owner): SAL/CH/DAFTAR/REG/MARKUP/MP/SD/CEKMARKUP/CMP/ADD/TRANS/BATALTRANS/TOPUP/TUKAR/LAP/REK/REK2/TIKET/BATAL.TIKET/K/A/NA/RPIN/HAPUS/UN/GP/AWA/HWA/LIST
+src/icsuser/deposit.js      tiket deposit bank pusat (API pusat) + status/batal
+src/icsuser/oauth.js        OAuth uplink pusat (SSO + OTP + PIN), termasuk nomor OWNERS
+src/icsuser/report.js       rekap LAPPUSAT per akun + downline, laporan otomatis bulanan
+src/icsuser/ledger.js       skema order_queue/hold/komisi/profit kubu pusat
+src/catalog.js              cache TTL + single-flight refresh (CH/BELI) + cron auto-sync supplier
 src/commands/owner.js       STATUS/SESSIONS/RESTART/ENV/CMD (owner only)
 src/commands/prefix.js      setprefix (owner only)
-src/report.js               parseRange (HARI/BULAN/tanggal) untuk LAP/LAPTRX
+src/report.js               parseRange (HARI/BULAN/tanggal) untuk LAP/LAPPUSAT/LAPTRX
 src/auth.js                 hash/verify PIN
-src/money.js                format/parse rupiah
-src/parse.js                parser perintah PPOB (prefixless)
+src/money.js                format/parse rupiah (menolak nominal negatif)
+src/parse.js                parser perintah PPOB: titik, ribuan, spasi, K. raw, TIKET.<id>, BATAL.TIKET
 src/settings.js             setelan runtime per session (prefix)
 src/helpers.js              send helpers (buttons/media)
 src/utils.js                text/parse/format helpers
 test/catalog.test.js        cache TTL, single-flight refresh, auto-sync cron
 test/human.test.js          human-like behavior, delay budget <500ms, typing/presence
-test/integration.test.js    end-to-end handler: gate, markup, transaksi, peran, sesi
+test/integration.test.js    end-to-end handler penyewa/owner + checklist PRD
+test/icsuser-prd.test.js    end-to-end kubu pusat: markup, transfer, laporan, deposit, ICS
+test/prd-parse-menus.test.js parser baru + teks FORMAT1-10 + command lama
+test/ppob.test.js           parser & harga efektif (MP/MP2/umum)
 test/pairing-flow.test.js   state machine pairing (auth_qr/re-arm)
-test/ppob.test.js           parser & harga efektif
 test/runtime-reconnect.test.js  keputusan reconnect per close reason + watchdog
 test/supervisor.test.js     supervisor file watcher & continuous uptime
 test/utils.test.js          utilitas + self-check
@@ -442,5 +485,5 @@ test/webhook.test.js        webhook/token/finalize idempoten
 npm test        # seluruh test (node:test)
 ```
 
-75 test cases (9 suites) lulus 100%:
-Cakupan: gate apikey & onboarding push, markup multi-level berjenjang tanpa batas kedalaman (profit admin vs komisi uplink), mutasi saldo TSAL/KSAL, transaksi async + refund + idempoten webhook/poller cron, format respon seragam, sanitasi error supplier, peran admin/uplink/mitra/super, SESIBUAT wajib NOMORWA & admin ≠ bot, adopsi sesi bootstrap, keputusan reconnect & watchdog, perilaku human-like (<500ms), cache katalog TTL & single-flight refresh, serta supervisor uptime kontinu.
+207 test cases lulus 100%:
+Cakupan: parser titik/ribuan/spasi/`K.` raw/`TIKET.<id>`/`BATAL.TIKET`, menu FORMAT1-10 + footer bersyarat, penghapusan command lama, markup MP > MP2 > umum per edge + penjumlahan antar level, DAFTAR/REG, transfer ADD/TRANS/BATALTRANS, TOPUP/KSAL, LAP/LAP.tgl/REK/REK.tgl/REK2, TUKAR sebagian/semua, SD/CEKMARKUP/CMP/CEK, A/NA/RPIN/HAPUS/UN/GP, AWA/HWA/LIST, deposit pusat (TIKET bank, TIKET.<id>, BATAL.TIKET) dan penyewa (TIKET/QRIS/TDEP/TPAY/HPAY/TQRIS/HQRIS/TLIST), `K` ke owner/admin, LAPPUSAT, tanpa teks "ICS", owner multi-role + OAuth uplink, gate apikey & onboarding, transaksi async + refund + idempoten webhook/poller, sanitasi error supplier, SESIBUAT, pairing/reconnect/watchdog, human-like, cache katalog, supervisor uptime.
