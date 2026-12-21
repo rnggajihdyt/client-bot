@@ -126,7 +126,7 @@ test('withDepositLock menserialkan guard+create per akun (race dua DEPO)', async
   assert.deepEqual(log, ['create:A', 'blocked:B'])
 })
 
-test('notifyDeposit: uplink lihat mitra + layer (sukses & gagal)', () => {
+test('notifyDeposit: uplink lihat mitra + layer (sukses & gagal)', async () => {
   const sent = []
   const clients = new Map()
   clients.set('owner', { message: { send: async (jid, text) => { sent.push({ jid, text }) } } })
@@ -180,6 +180,23 @@ test('notifyDeposit: uplink lihat mitra + layer (sukses & gagal)', () => {
       mitraOk,
       /^Saldo Anda ditambahkan Rp\. 1\.015 \(Tiket deposit bca\)\.\nTotal Saldo 0 \+ 1\.015 = 1\.015\.\n\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/
     )
+
+    // Deposit uplink (agen_id 0): wajib gaya yang sama, bukan "(layer 0)".
+    sent.length = 0
+    const refid3 = 'DEP-UP-1'
+    db.raw
+      .prepare(
+        `INSERT INTO deposit_ticket (refid, ics_user_id, agen_id, base_amount, transfer_amount, method, status, created_at, expires_at)
+         VALUES (?, 'U1', 0, 1000, 1015, 'bca', 'pending', ?, '')`
+      )
+      .run(refid3, new Date().toISOString())
+    const rUp = confirmDeposit(db, { refid: refid3, amount: 1015, status: 'success' })
+    notifyDeposit({}, db, rUp)
+    await new Promise((r) => setTimeout(r, 20))
+    const upText = sent.find((s) => s.jid.includes('62812')).text
+    assert.match(upText, /^Saldo Anda ditambahkan Rp\. 1\.015 \(Tiket deposit bca\)\./)
+    assert.doesNotMatch(upText, /layer 0/)
+    assert.match(upText, /\n\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/)
   } finally {
     globalThis.__waRuntime = prevRuntime
   }
