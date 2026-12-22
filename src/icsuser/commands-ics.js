@@ -450,17 +450,13 @@ async function cmdDelMp3(ctx) {
   }
 }
 
-// ================= A / NA / HAPUS / RPIN =================
+// ================= A / NA / RPIN =================
 function statusHandler(action) {
   return async function handler(ctx) {
     if (ctx.args.length < 2) return send(ctx, `Gunakan format: ${action}.<kodeRS>.<pin>`)
     const [kode, pin] = ctx.args
     try {
       const u = await userApi(ctx)
-      if (action === 'HAPUS') {
-        await u.withToken((t) => apiOf(ctx).deleteDownline(t, normCode(kode), { pin }))
-        return send(ctx, `${normCode(kode)} dihapus.`)
-      }
       const active = action === 'A'
       await u.withToken((t) => apiOf(ctx).downlineStatus(t, normCode(kode), { action: active ? 'active' : 'inactive', pin }))
       return send(ctx, `${normCode(kode)} ${active ? 'diaktifkan' : 'dinonaktifkan'}.`)
@@ -1111,7 +1107,6 @@ const HANDLERS = {
   delmp3: cmdDelMp3,
   a: statusHandler('A'),
   na: statusHandler('NA'),
-  hapus: statusHandler('HAPUS'),
   rpin: cmdRpin,
   un: cmdUn,
   gp: cmdGp,

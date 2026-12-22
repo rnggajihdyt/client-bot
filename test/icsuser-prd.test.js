@@ -141,13 +141,13 @@ test('pusat: transfer downline, uplink ditolak, batal transfer, saldo tidak cuku
   assert.equal(db.findAgenById(a.id).saldo, 4000)
 })
 
-test('pusat: A/NA/RPIN/HAPUS, AWA/HWA/LIST, K ke semua owner, tanpa teks ICS', async () => {
+test('pusat: A/NA/RPIN, AWA/HWA/LIST, K ke semua owner, tanpa teks ICS', async () => {
   assert.equal((await run(uplinkCtx(), 'a', ['RS0002', '9999'])).text, 'PIN salah')
   assert.match((await run(uplinkCtx(), 'na', ['RS0002', '1234'])).text, /RS0002 dinonaktifkan/)
   assert.match((await run(uplinkCtx(), 'a', ['RS0002', '1234'])).text, /RS0002 diaktifkan/)
   assert.match((await run(uplinkCtx(), 'rpin', ['RS0002', '1234'])).text, /PIN RS0002 direset menjadi 1234/)
   assert.ok((await run(uplinkCtx(), 'rpin', ['RS0002', '1234'])).sent.some((s) => s.jid === '628135002@s.whatsapp.net' && /direset menjadi 1234/.test(s.text)))
-  assert.match((await run(uplinkCtx(), 'hapus', ['RS0002', '1234'])).text, /RS0002 dihapus/)
+  assert.equal((await run(uplinkCtx(), 'hapus', ['RS0002', '1234'])).text, '')
 
   assert.match((await run(uplinkCtx(), 'awa', ['08135009', '1234'])).text, /Nomor 08135009 ditambahkan/)
   assert.match((await run(uplinkCtx(), 'list')).text, /^LIST ADM001-Uplink:\n08130001\n08135009$/m)

@@ -10,7 +10,7 @@ process.env.TOKEN_ENC_KEY = 'test-centralisasi-key'
 
 const { createIcsApi, createUserSession, IcsApiError } = await import('../src/icsuser/api.js')
 const { resolvePusatIdentityIcs } = await import('../src/icsuser/identity.js')
-const { handlePusatCommandIcs } = await import('../src/icsuser/commands-ics.js')
+const { handlePusatCommandIcs, isPusatCommandIcs } = await import('../src/icsuser/commands-ics.js')
 const { openIcsDb } = await import('../src/icsuser/db.js')
 const { openRegistry } = await import('../src/registry.js')
 const { createHmac } = await import('node:crypto')
@@ -257,6 +257,12 @@ test('command ICS: UN meneruskan PIN sementara, TIKET.<id> hitung kode unik tanp
   assert.deepEqual(JSON.parse(calls[0].opts.body), { nama: 'Budi', pin: '1234' })
   await handlePusatCommandIcs({ ...ctx, cmd: 'tiket', args: ['BT1'] })
   assert.match(sent.at(-1), /Nominal: 100\.000 \+ kode 123 = 100\.123/)
+})
+
+test('command pusat: HAPUS tidak terdaftar, NA tetap ada', () => {
+  assert.equal(isPusatCommandIcs('hapus'), false)
+  assert.equal(isPusatCommandIcs('na'), true)
+  assert.equal(isPusatCommandIcs('a'), true)
 })
 
 test('menu pusat: REF ada di FORMAT2, WD hilang dari FORMAT10, alias MENU jalan', async () => {

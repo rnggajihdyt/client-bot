@@ -39,6 +39,7 @@ test('menu FORMAT1-10: teks, placeholder lowercase, footer bersyarat, tanpa comm
   const f1to8 = all.slice(0, 8).join('\n')
   assert.doesNotMatch(f1to8, /\bTOPUP\b/, 'TOPUP tidak boleh di FORMAT1-8')
   assert.match(all[4], /^Hapus Downline: HAPUS\.<kodeRS>\.<pin>$/m)
+  assert.doesNotMatch(formatText('format5', { kubu: 'pusat' }), /HAPUS/)
 
   const pusat2 = formatText('format2', { kubu: 'pusat' })
   assert.match(pusat2, /^Tiket Deposit: TIKET\.<jmlh>\.<bank>$/m)
@@ -71,7 +72,8 @@ test('command lama dihapus dari dispatch pusat', () => {
   for (const old of ['mpn', 'lmpn', 'aktif', 'gpn', 'tno', 'hno', 'lno', 'btiket', 'tsal', 'mkp', 'cs', 'prdk', 'sync', 'ksal']) {
     assert.equal(isPusatCommand(old), false, old)
   }
-  for (const cmd of ['format', 'format10', 'reg', 'mp', 'mp2', 'delmp', 'delmp2', 'delmp3', 'add', 'trans', 'bataltrans', 'topup', 'lap', 'rek', 'rek2', 'tukar', 'tiket', 'batal', 'k', 'awa', 'hwa', 'list', 'rpin', 'un', 'gp', 'hapus']) {
+  for (const cmd of ['format', 'format10', 'reg', 'mp', 'mp2', 'delmp', 'delmp2', 'delmp3', 'add', 'trans', 'bataltrans', 'topup', 'lap', 'rek', 'rek2', 'tukar', 'tiket', 'batal', 'k', 'awa', 'hwa', 'list', 'rpin', 'un', 'gp']) {
     assert.equal(isPusatCommand(cmd), true, cmd)
   }
+  assert.equal(isPusatCommand('hapus'), false)
 })

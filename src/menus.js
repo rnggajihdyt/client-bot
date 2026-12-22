@@ -52,6 +52,13 @@ Ubah Nama: UN.<nama>.<pin>
 Pin: GP.<pinlama>.<pinbaru>
 lanjut FORMAT6`
 
+const FORMAT5_PUSAT = `Aktifkan Downline: A.<kodeRS>.<pin>
+Nonaktifkan Downline: NA.<kodeRS>.<pin>
+Reset PIN Downline: RPIN.<kodeRS>.<pin>
+Ubah Nama: UN.<nama>.<pin>
+Pin: GP.<pinlama>.<pinbaru>
+lanjut FORMAT6`
+
 const FORMAT6 = `Cek Markup Downline: CEKMARKUP.<kodeRS>.<pin>
 Cek Markup Produk: CMP.<kodeRS>.<produk>.<pin>
 Cek Semua Markup: CMP.<kodeRS>.<pin>
@@ -102,7 +109,7 @@ export function formatText(key, { kubu = 'penyewa', adminPenyewa = false, ownerP
   if (k === 'format2') return kubu === 'pusat' ? FORMAT2_PUSAT : FORMAT2_PENYEWA
   if (k === 'format3') return FORMAT3
   if (k === 'format4') return FORMAT4
-  if (k === 'format5') return FORMAT5
+  if (k === 'format5') return kubu === 'pusat' ? FORMAT5_PUSAT : FORMAT5
   if (k === 'format6') return FORMAT6
   if (k === 'format7') return FORMAT7
   if (k === 'format8') {

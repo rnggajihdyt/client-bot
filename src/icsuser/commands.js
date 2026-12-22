@@ -552,7 +552,7 @@ async function cmdDelMp3(ctx) {
   )
 }
 
-// ================= A / NA / HAPUS / RPIN =================
+// ================= A / NA / RPIN =================
 function statusHandler(action) {
   return async function handler(ctx) {
     const { client, event, db, pusatReply, args } = ctx
@@ -570,15 +570,6 @@ function statusHandler(action) {
     const target = downlineOf(db, s.agenId, kode)
     if (!target) {
       await client.message.send(jid, pusatReply(NOT_DOWNLINE))
-      return
-    }
-    if (action === 'HAPUS') {
-      if (db.countDownlines(target.id) > 0) {
-        await client.message.send(jid, pusatReply('Tidak bisa dihapus: masih memiliki downline'))
-        return
-      }
-      db.deleteAgen(target.id)
-      await client.message.send(jid, pusatReply(`${target.kode} dihapus.`))
       return
     }
     const active = action === 'A'
@@ -1720,7 +1711,6 @@ const HANDLERS = {
   delmp3: cmdDelMp3,
   a: statusHandler('A'),
   na: statusHandler('NA'),
-  hapus: statusHandler('HAPUS'),
   rpin: cmdRpin,
   un: cmdUn,
   gp: cmdGp,

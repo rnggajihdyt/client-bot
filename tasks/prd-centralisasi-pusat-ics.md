@@ -231,7 +231,7 @@ Semua format lama dipertahankan kecuali perubahan yang disebut di bawah. Target 
 | `DELMP`, `DELMP2`, `DELMP3` | Menghapus override markup di ICS. |
 | `CEKMARKUP.<kode>.<pin>` | Membaca markup umum dan saldo downline langsung dari ICS. |
 | `CMP.<kode>.<produk>.<pin>` / `CMP.<kode>.<pin>` | Membaca markup produk atau semua markup downline langsung dari ICS. |
-| `A`, `NA`, `HAPUS` | `A` dan `NA` hanya mengubah `network_status` downline langsung dan berlaku untuk akses web maupun bot. `A` ditolak jika akun ICS nonaktif karena sistem atau admin; hanya admin ICS yang dapat mengaktifkan kembali. `HAPUS` menandai arsip jaringan dan ditolak jika masih punya downline. |
+| `A`, `NA` | `A` dan `NA` hanya mengubah `network_status` downline langsung dan berlaku untuk akses web maupun bot. `A` ditolak jika akun ICS nonaktif karena sistem atau admin; hanya admin ICS yang dapat mengaktifkan kembali. `HAPUS` tidak tersedia di bot pusat. |
 | `RPIN.<kode>.<pin>` | Reset PIN ICS downline langsung menjadi PIN awal. |
 | `UN.<nama>.<pin>` | Mengubah nama di profil ICS. |
 | `GP.<pinlama>.<pinbaru>` | Mengubah PIN ICS. |
@@ -253,6 +253,7 @@ Semua format lama dipertahankan kecuali perubahan yang disebut di bawah. Target 
 Perubahan menu:
 
 - `FORMAT2` kubu pusat menambahkan `Kode Referral: REF`.
+- `FORMAT5` kubu pusat menghapus `HAPUS` karena sama dengan `NA`.
 - `FORMAT10` menghapus `WD` karena tidak ada lagi profit uplink lokal. Bila owner tetap butuh pengaturan penarikan bank, pengaturan itu ada di web ICS.
 - Menu lain tidak berubah kecuali teks yang menyebut kode agen dapat tetap memakai istilah kode.
 
