@@ -1569,6 +1569,7 @@ Bot wajib menyaring kata "ICS" dari `message` sebelum dikirim ke pengguna biasa 
 
 Bot mengirim notifikasi final ke nomor pembeli dengan format yang sudah ada.
 Status `failed` mengirim notifikasi gagal. Status success hanya sekali per `refid`.
+Deposit tidak dikirim sebagai `trx.final`; deposit hanya memakai `deposit.final`.
 
 ### 8.2 `deposit.final`
 
@@ -1584,12 +1585,13 @@ Status `failed` mengirim notifikasi gagal. Status success hanya sekali per `refi
     "status": "success",
     "amount": 100123,
     "base_amount": 100000,
+    "bank_name": "BCA",
     "saldo_after": 110123
   }
 }
 ```
 
-Bot mengirim notifikasi saldo bertambah dengan format yang berlaku saat ini.
+Bot mengirim notifikasi saldo bertambah dengan format yang berlaku saat ini, memakai `bank_name` untuk label tiket deposit.
 
 ### 8.3 `transfer.received`
 

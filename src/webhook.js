@@ -207,6 +207,10 @@ function sendCentral(jid, text) {
 }
 
 function notifyCentralTrx(d) {
+  // Deposit sudah punya event deposit.final; trx.final untuk DEPOSIT hanya
+  // akan menghasilkan baris "DEPOSIT. SUKSES" yang salah.
+  const code = String(d.product_code || '').toUpperCase()
+  if (code === 'TOPUP' || code === 'QRIS' || code.startsWith('DEPOSIT')) return
   const at = new Date()
   const ok = d.status === 'success'
   const text = formatOrderStatus({
@@ -226,10 +230,11 @@ function notifyCentralDeposit(d) {
   if (d.status !== 'success' && d.status !== 'failed') return
   const credit = Number(d.amount ?? d.base_amount) || 0
   const after = Number(d.saldo_after) || 0
+  const bank = String(d.bank_name || '').trim().toUpperCase() || 'BANK'
   const { tanggal, jam } = wibStamp()
   const text =
     d.status === 'success'
-      ? `Saldo Anda ditambahkan Rp. ${formatRupiah(credit)} (Tiket deposit DEPOSIT).\n` +
+      ? `Saldo Anda ditambahkan Rp. ${formatRupiah(credit)} (Tiket deposit ${bank}).\n` +
         `Total Saldo ${formatRupiah(Math.max(0, after - credit))} + ${formatRupiah(credit)} = ${formatRupiah(after)}.\n` +
         `${tanggal} ${jam}`
       : `Deposit ${d.refid || ''} gagal.`

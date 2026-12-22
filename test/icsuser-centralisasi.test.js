@@ -373,3 +373,45 @@ test('webhook centralisasi: verifikasi HMAC + timestamp dan idempoten per event.
   delete globalThis.__waRuntime
   db.close()
 })
+
+test('webhook deposit.final: label bank dari payload, bukan kode produk', async () => {
+  process.env.ICS_BOT_WEBHOOK_SECRET = 'wh-secret'
+  const db = openIcsDb(join(dir, 'deposit-webhook.sqlite'))
+  const sent = []
+  globalThis.__waRuntime = {
+    clients: new Map([['owner', { message: { send: async (jid, text) => sent.push({ jid, text }) } }]]),
+  }
+  const raw = JSON.stringify({
+    event: 'deposit.final',
+    id: 'dep_1',
+    data: {
+      refid: 'BCA797966208343',
+      phone: '0812',
+      status: 'success',
+      amount: 100435,
+      base_amount: 100000,
+      bank_name: 'BCA',
+      saldo_after: 100435,
+    },
+  })
+  const timestamp = new Date().toISOString()
+  const signature = 'sha256=' + createHmac('sha256', 'wh-secret').update(`${timestamp}.${raw}`).digest('hex')
+  const logger = { info: () => {}, warn: () => {}, error: () => {} }
+  const res = handleCentralBotWebhook(logger, { raw, timestamp, signature, event: 'deposit.final', icsDb: db })
+  assert.equal(res.duplicate, false)
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].text, /\(Tiket deposit BCA\)\./)
+  assert.doesNotMatch(sent[0].text, /DEPOSIT/)
+  const trxRaw = JSON.stringify({
+    event: 'trx.final',
+    id: 'dep_trx_1',
+    data: { refid: 'BCA1', buyer_phone: '0812', product_code: 'DEPOSIT', status: 'success', harga_final: 100435, saldo_after: 100435 },
+  })
+  const trxTimestamp = new Date().toISOString()
+  const trxSignature = 'sha256=' + createHmac('sha256', 'wh-secret').update(`${trxTimestamp}.${trxRaw}`).digest('hex')
+  handleCentralBotWebhook(logger, { raw: trxRaw, timestamp: trxTimestamp, signature: trxSignature, event: 'trx.final', icsDb: db })
+  assert.equal(sent.length, 1)
+  delete process.env.ICS_BOT_WEBHOOK_SECRET
+  delete globalThis.__waRuntime
+  db.close()
+})
