@@ -71,6 +71,11 @@ const SUPER_ONLY_COMMANDS = new Set(['status', 'sessions', 'cmd', 'env', 'restar
 // Owner pusat: setting penukaran profit + laporan (US-007/011).
 const OWNER_PUSAT_CMDS = new Set(['wd', 'lappusat'])
 
+// Owner yang nomornya sudah OAuth tapi belum menyelesaikan aktivasi bot tetap
+// harus bisa memulai OTP. Tanpa ini command kubu pengguna jatuh ke handler
+// tenant lama dan gagal karena owner tidak punya baris agen di sesi pusat.
+const ACTIVATION_CMDS = new Set(['aktivasi', 'otp', 'email', 'pinbaru'])
+
 // Menu kubu pengguna: di sesi pusat selalu dilayani menu pusat, tak pernah menu
 // tenant (TIKET/QRIS) walau pengirim owner/super yang bukan uplink.
 const PUSAT_MENU_CMDS = new Set([
@@ -408,6 +413,16 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         SUPER_ONLY_COMMANDS.has(parsed.cmd) ||
         parsed.cmd === 'topup' ||
         parsed.cmd === 'ksal')
+    if (
+      pusatSession &&
+      isSuper &&
+      pusatKind === 'needs-activation' &&
+      (ACTIVATION_CMDS.has(parsed.cmd) ||
+        (isPusatCommandIcs(parsed.cmd) && !PUSAT_MENU_CMDS.has(parsed.cmd)))
+    ) {
+      await handlePusatActivation(event, text, pusatIdentity)
+      return
+    }
     if (['user', 'uplink', 'downline'].includes(pusatKind) && !ownerOverride) {
       const pctx = {
         client,
@@ -431,7 +446,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         try {
           await handlePusatCommandIcs({ ...pctx, cmd: parsed.cmd })
         } catch (err) {
-          log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+          log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'pusat command failed')
           await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
         }
         return
@@ -473,7 +488,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           owners,
         })
       } catch (err) {
-        log.error({ err, cmd: parsed.cmd }, 'pusat menu failed')
+        log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'pusat menu failed')
         await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
       }
       return
@@ -503,7 +518,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           owners,
         })
       } catch (err) {
-        log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+        log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'pusat command failed')
         await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
       }
       return
@@ -532,7 +547,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           owners,
         })
       } catch (err) {
-        log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+        log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'pusat command failed')
         await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
       }
       return
@@ -636,7 +651,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         try {
           if (await tryDirectOrder(ctx)) return
         } catch (err) {
-          log.error({ err, rawText: text }, 'direct order failed')
+          log.error({ err: err?.message || String(err), rawText: text }, 'direct order failed')
           await safeSend(client, event.key.remoteJid, 'Transaksi gagal diproses', { quote: event }, log)
           return
         }
@@ -657,7 +672,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     try {
       await command.handler(ctx)
     } catch (err) {
-      log.error({ err, cmd: parsed.cmd }, 'command failed')
+      log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'command failed')
       await safeSend(client, event.key.remoteJid, `Command failed: ${prefix}${parsed.cmd}`, { quote: event }, log)
     }
   }
@@ -722,7 +737,7 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     try {
       await fn()
     } catch (err) {
-      log.error({ err, cmd: parsed.cmd }, 'super command failed')
+      log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'super command failed')
       await reply(`Command failed: ${parsed.cmd}`)
     }
   }
