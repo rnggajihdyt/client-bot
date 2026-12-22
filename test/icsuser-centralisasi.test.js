@@ -118,7 +118,7 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
     if (u.endsWith('/api/bot/me'))
       return jsonResponse(200, {
         success: true,
-        data: { nama: 'Budi', referral_code: 'LH5S7MMV', referral_link: 'https://x/register?ref=LH5S7MMV', saldo: 50000, komisi: 2500 },
+        data: { nama: 'Budi', kodereseller: 'RS00001', referral_code: 'LH5S7MMV', referral_link: 'https://x/register?ref=LH5S7MMV', saldo: 50000, komisi: 2500 },
       })
     if (u.endsWith('/api/bot/deposit/bank-methods'))
       return jsonResponse(200, {
@@ -135,11 +135,12 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
     event: { key: { remoteJid: '0812@s.whatsapp.net' } },
     args: [],
     cmd: 'sal',
-    identity: { kind: 'user', userId: 1, user: { nama: 'Budi', referral_code: 'LH5S7MMV' } },
+    identity: { kind: 'user', userId: 1, user: { nama: 'Budi', kodereseller: 'RS00001', referral_code: 'LH5S7MMV' } },
     icsDb: { getTokens: () => ({ access_token: 'tok' }), saveTokens: () => {} },
     icsApi: createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl }),
   }
   await handlePusatCommandIcs(ctx)
+  assert.match(sent.at(-1), /ID Anda RS00001/)
   assert.match(sent.at(-1), /Saldo: 50\.000/)
   assert.doesNotMatch(sent.at(-1), /ICS/)
 
@@ -150,6 +151,84 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
   await handlePusatCommandIcs({ ...ctx, cmd: 'tiket' })
   assert.match(sent.at(-1), /BCA 123/)
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer tok')
+})
+
+test('command ICS: kode RS diprioritaskan di SAL, DAFTAR, dan LDL', async () => {
+  const db = openIcsDb(join(dir, 'codes.sqlite'))
+  db.linkAccount({ userId: '100', phone: '0812', nama: 'Agen', kodeReseller: 'RS00001', referralCode: 'REF00001', email: 'a@b.c' })
+  db.saveTokens('100', { accessToken: 'tok', refreshToken: 'ref', expiresIn: 900 })
+  const fetchImpl = async (url, opts = {}) => {
+    const u = String(url)
+    const method = String(opts.method || 'GET').toUpperCase()
+    if (u.includes('/api/bot/downlines') && method === 'POST') {
+      return jsonResponse(200, {
+        success: true,
+        data: {
+          user_id: 10,
+          nama: 'Budi',
+          kodereseller: 'RS00010',
+          referral_code: 'ZZZZZZZZ',
+          phone: '08123456789',
+        },
+      })
+    }
+    if (u.includes('/api/bot/downlines') && method === 'GET') {
+      return jsonResponse(200, {
+        success: true,
+        data: {
+          downlines: [
+            {
+              kodereseller: 'RS00010',
+              referral_code: 'ZZZZZZZZ',
+              nama: 'Budi',
+              phone: '08123456789',
+              markup_general: 1000,
+              effective_status: 'active',
+            },
+          ],
+        },
+      })
+    }
+    if (u.endsWith('/api/bot/service/activations')) {
+      return jsonResponse(200, {
+        success: true,
+        data: { challenge_id: 'ch1', otp: '123456', expires_at: '2026-12-22T10:00:00+07:00' },
+      })
+    }
+    return jsonResponse(404, { success: false, code: 'NOT_FOUND', message: 'not found' })
+  }
+  const sent = []
+  const ctx = {
+    client: { message: { send: async (_jid, text) => sent.push(text) } },
+    event: { key: { remoteJid: '0812@s.whatsapp.net' } },
+    args: ['Budi', 'Bandung', '08123456789', '1234'],
+    cmd: 'daftar',
+    identity: {
+      kind: 'user',
+      userId: '100',
+      user: { nama: 'Agen', kodereseller: 'RS00001', referral_code: 'REF00001' },
+    },
+    icsDb: db,
+    icsApi: createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl }),
+    log: { warn: () => {} },
+  }
+  await handlePusatCommandIcs(ctx)
+  const daftar = sent.join('\n')
+  assert.match(daftar, /Mitra baru: Budi \(RS00010\) 08123456789/)
+  assert.match(daftar, /induk RS00001/)
+  assert.match(daftar, /Kode Agen anda adalah RS00010/)
+  assert.doesNotMatch(daftar, /ZZZZZZZZ/)
+
+  const ldlSent = []
+  await handlePusatCommandIcs({
+    ...ctx,
+    cmd: 'ldl',
+    args: [],
+    client: { message: { send: async (_jid, text) => ldlSent.push(text) } },
+  })
+  assert.match(ldlSent.at(-1), /- RS00010 - Budi/)
+  assert.doesNotMatch(ldlSent.at(-1), /ZZZZZZZZ/)
+  db.close()
 })
 
 test('command ICS: UN meneruskan PIN sementara, TIKET.<id> hitung kode unik tanpa base_amount', async () => {

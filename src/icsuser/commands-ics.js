@@ -121,6 +121,11 @@ function normCode(code) {
   return String(code ?? '').trim().toUpperCase()
 }
 
+// Kode utama akun adalah kode RS; kode referral hanya cadangan/tampilan REF.
+function codeOf(obj, fallback = '-') {
+  return obj?.kodereseller || obj?.referral_code || fallback || '-'
+}
+
 // ICS membandingkan `DATE(time)` dengan parameter `from/to` (YYYY-MM-DD WIB).
 // Range lokal memakai batas UTC [from, to); ubah ke tanggal WIB inklusif.
 function icsDateRange(range = {}) {
@@ -198,7 +203,7 @@ async function cmdSal(ctx) {
     return send(
       ctx,
       `Yth. Kak ${me.nama || '-'}\n` +
-        `ID Anda ${me.referral_code || me.kodereseller || '-'}\n` +
+        `ID Anda ${codeOf(me)}\n` +
         `Saldo: ${formatRupiah(me.saldo)}\n` +
         `Komisi: ${formatRupiah(me.komisi)}\n\n` +
         'Ketik TUKAR utk ambil komisi'
@@ -282,11 +287,11 @@ async function createDownline(ctx, withMarkup) {
       })
     )
     const d = res?.data ?? {}
-    const kode = d.referral_code || d.kodereseller || '-'
+    const kode = codeOf(d)
     const me = identityOf(ctx).user ?? {}
     await send(
       ctx,
-      `Mitra baru: ${d.nama || nama} (${kode}) ${displayNohp(phone)} berhasil ditambahkan sebagai downline Anda (induk ${me.referral_code || me.kodereseller || '-'}).`
+      `Mitra baru: ${d.nama || nama} (${kode}) ${displayNohp(phone)} berhasil ditambahkan sebagai downline Anda (induk ${codeOf(me)}).`
     )
     // Pemicu aktivasi OTP (PRD 6.2): downline baru belum bisa transaksi
     // sebelum OTP+email+PIN selesai.
@@ -322,7 +327,7 @@ async function cmdSd(ctx) {
     const d = (await u.withToken((t) => apiOf(ctx).downline(t, code)))?.data ?? {}
     return send(
       ctx,
-      `Downline Anda ${d.nama || '-'}, ID ${d.referral_code || code}, Upline ${identityOf(ctx).user?.referral_code || '-'}, Saldo ${formatRupiah(d.saldo)}`
+      `Downline Anda ${d.nama || '-'}, ID ${codeOf(d, code)}, Upline ${codeOf(identityOf(ctx).user)}, Saldo ${formatRupiah(d.saldo)}`
     )
   } catch (err) {
     return send(ctx, errorText(err))
@@ -340,7 +345,7 @@ async function cmdLdl(ctx) {
     if (!dl.length) return send(ctx, 'Belum ada downline')
     const lines = dl.map(
       (d) =>
-        `- ${d.referral_code || d.kodereseller} - ${d.nama} | ${displayNohp(d.phone)} | markup ${formatRupiah(d.markup_general)} | ${
+        `- ${codeOf(d, '')} - ${d.nama} | ${displayNohp(d.phone)} | markup ${formatRupiah(d.markup_general)} | ${
           d.effective_status === 'active' ? 'aktif' : 'nonaktif'
         }`
     )
@@ -568,7 +573,7 @@ async function cmdOwnerBalance(ctx, direction) {
     const t = d.target ?? {}
     return send(
       ctx,
-      `Saldo ${t.nama || '-'} (${t.referral_code || normCode(kode)}) ${
+      `Saldo ${t.nama || '-'} (${codeOf(t, normCode(kode))}) ${
         direction === 'add' ? 'ditambah' : 'dikurangi'
       } ${formatRupiah(nominal)}. Saldo sekarang: ${formatRupiah(t.saldo)}.`
     )
@@ -704,7 +709,7 @@ async function cmdCek(ctx) {
     const sn = st === 'Sukses' ? d.sn || '' : ''
     const w = wib(d.created_at)
     const me = identityOf(ctx).user ?? {}
-    return send(ctx, `@${w.tanggalPendek}\n${me.referral_code || me.kodereseller || '-'} ${d.product_code}.${displayNohp(d.dest_number)} ${w.jam} ${st} SN: ${sn}`)
+    return send(ctx, `@${w.tanggalPendek}\n${codeOf(me)} ${d.product_code}.${displayNohp(d.dest_number)} ${w.jam} ${st} SN: ${sn}`)
   } catch (err) {
     return send(ctx, errorText(err))
   }
@@ -720,7 +725,7 @@ async function cmdCekmarkup(ctx) {
     const mk = (await u.withToken((t) => apiOf(ctx).markups(t, normCode(kode))))?.data ?? {}
     return send(
       ctx,
-      `Markup Downline\nNama: ${d.nama || '-'}\nKode: ${d.referral_code || normCode(kode)}\n` +
+      `Markup Downline\nNama: ${d.nama || '-'}\nKode: ${codeOf(d, normCode(kode))}\n` +
         `Markup Umum: ${formatRupiah(mk.general)}\nSaldo: ${formatRupiah(d.saldo)}\n` +
         `Catatan: markup umum belum tentu dipakai jika produk punya MP atau MP2.`
     )
@@ -739,7 +744,7 @@ async function cmdCmp(ctx) {
       const d = (await u.withToken((t) => apiOf(ctx).downline(t, normCode(kode))))?.data ?? {}
       const products = mk.products ?? []
       if (!products.length && !mk.general) return send(ctx, `Tidak ada data. Saldo ${formatRupiah(d.saldo)}.`)
-      const lines = ['Semua Markup', `${d.referral_code || normCode(kode)} ${d.nama || ''}`]
+      const lines = ['Semua Markup', `${codeOf(d, normCode(kode))} ${d.nama || ''}`]
       if (mk.general) lines.push(`UMUM: ${formatRupiah(mk.general)}`)
       for (const p of products) lines.push(`${p.product_code}: ${formatRupiah(p.markup)}`)
       return send(ctx, lines.join('\n'))
@@ -748,7 +753,7 @@ async function cmdCmp(ctx) {
       apiOf(ctx).downlinePrice(t, normCode(kode), normCode(produkRaw))
     ))?.data ?? {}
     let detail = {}
-    if (!d.nama || !d.referral_code) {
+    if (!d.nama || !codeOf(d, '')) {
       try {
         detail = (await u.withToken((t) => apiOf(ctx).downline(t, normCode(kode))))?.data ?? {}
       } catch {
@@ -758,7 +763,7 @@ async function cmdCmp(ctx) {
     const sumber = d.source === 'mp' ? 'MP' : d.source === 'mp2' ? 'MP2' : 'Markup Umum'
     return send(
       ctx,
-      `Markup Produk\nNama: ${d.nama || detail.nama || '-'}\nKode: ${d.referral_code || detail.referral_code || normCode(kode)}\nProduk: ${normCode(produkRaw)}\n` +
+      `Markup Produk\nNama: ${d.nama || detail.nama || '-'}\nKode: ${codeOf(d, codeOf(detail, normCode(kode)))}\nProduk: ${normCode(produkRaw)}\n` +
         `Markup: ${formatRupiah(d.markup)}\nSumber: ${sumber}\nHarga Upline: ${formatRupiah(d.harga_upline)}\nHarga Downline: ${formatRupiah(d.harga_downline)}`
     )
   } catch (err) {
@@ -802,7 +807,7 @@ async function cmdList(ctx) {
     const me = identityOf(ctx).user ?? {}
     const all = [d.primary, ...(d.numbers ?? [])].filter(Boolean)
     const uniq = [...new Set(all.map(displayNohp))]
-    return send(ctx, `LIST ${me.referral_code || me.kodereseller || '-'}-${me.nama || '-'}:\n${uniq.join('\n')}`)
+    return send(ctx, `LIST ${codeOf(me)}-${me.nama || '-'}:\n${uniq.join('\n')}`)
   } catch (err) {
     return send(ctx, errorText(err))
   }
@@ -817,12 +822,12 @@ async function cmdK(ctx) {
   if (!owners.length) return send(ctx, 'Owner belum diatur')
   const body =
     `*Pesan Mitra*\n` +
-    `Kode: ${me.referral_code || me.kodereseller || '-'}\n` +
+    `Kode: ${codeOf(me)}\n` +
     `Nama: ${me.nama || '-'}\n` +
     `Nomor: ${displayNohp(me.phone || identityOf(ctx).nohp || '')}\n` +
     `Pesan: "${pesan}"`
   for (const o of owners) await sendTo(ctx, toJid(o), body)
-  return send(ctx, `Pesan Anda telah kami teruskan ke owner.\n\nID: ${me.referral_code || '-'}\nPesan: "${pesan}"\n\nMohon tunggu tanggapan dari owner.`)
+  return send(ctx, `Pesan Anda telah kami teruskan ke owner.\n\nID: ${codeOf(me)}\nPesan: "${pesan}"\n\nMohon tunggu tanggapan dari owner.`)
 }
 
 // ================= BELI =================
@@ -1061,7 +1066,7 @@ async function cmdLappusat(ctx) {
     const d = (await apiOf(ctx).ownerReports({ from: range.from, to: range.to, actor_phone: actor }))?.data ?? {}
     const s = d.summary ?? {}
     const accts = (d.accounts ?? []).map(
-      (a) => `- ${a.referral_code || a.kodereseller} ${a.nama}: trx ${a.trx_count}, omzet ${formatRupiah(a.omzet)}, komisi ${formatRupiah(a.komisi)}`
+      (a) => `- ${codeOf(a, '')} ${a.nama}: trx ${a.trx_count}, omzet ${formatRupiah(a.omzet)}, komisi ${formatRupiah(a.komisi)}`
     )
     return send(
       ctx,
