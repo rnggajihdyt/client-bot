@@ -9,7 +9,17 @@ export function routePusat({ identity }) {
   switch (identity.kind) {
     case 'uplink':
     case 'downline':
+    case 'user':
       return { proceed: true }
+
+    case 'account-inactive':
+      return { proceed: false, reply: 'Status mitra anda sedang nonaktif' }
+
+    case 'network-inactive':
+      return { proceed: false, reply: 'Akses akun dinonaktifkan upline Anda' }
+
+    case 'needs-activation':
+      return { proceed: false, reply: 'Akun Anda belum aktif di bot. Selesaikan aktivasi melalui OTP.' }
 
     case 'uplink-inactive':
       return { proceed: false, reply: 'Hubungi owner' }

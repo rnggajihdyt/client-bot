@@ -14,6 +14,9 @@ export const config = {
   // Supplier API used by every BELI (per-session apikey overrides the default).
   icsBaseUrl: process.env.ICS_BASE_URL ?? 'https://api.ics-store.my.id',
   icsApiKey: process.env.ICS_API_KEY ?? '',
+  // Kontrak centralisasi bot pusat: base API ICS + service key server-ke-server.
+  icsApiBase: process.env.ICS_API_BASE ?? process.env.ICS_BASE_URL ?? 'https://api.ics-store.my.id',
+  botServiceKey: process.env.BOT_SERVICE_KEY ?? '',
   ownerPin: process.env.OWNER_PIN ?? '1234',
   // Human-like pacing: 'off' | 'fast' | 'normal' (auto 'off' under node --test)
   humanMode: process.env.HUMAN_MODE ?? '',

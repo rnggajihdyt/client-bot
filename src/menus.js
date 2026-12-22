@@ -9,6 +9,7 @@ lanjut FORMAT2`
 const FORMAT2_PUSAT = `Tiket Deposit: TIKET.<jmlh>.<bank>
 Cek Tiket: TIKET.<id>
 Batal Tiket: BATAL.TIKET
+Kode Referral: REF
 Cek Status: CEK.<nomor>
 Daftar Downline: DAFTAR.<nama>.<alamat>.<nohp>.<pin>
 Daftar Downline+Markup: REG.<nama>.<alamat>.<nohp>.<markup>.<pin>
@@ -78,9 +79,7 @@ Daftar Tiket Pending: TLIST
 Konfirmasi Deposit: TDEP.<id>.<pin>`
 
 const FORMAT10 = `Topup Saldo: TOPUP.<kodeRS>.<jmlh>
-Tukar Komisi Uplink: WD
-Minimum Tukar: WD.MIN.<n>
-Biaya Tukar: WD.FEE.<n>
+Kurang Saldo: KSAL.<kodeRS>.<jmlh>
 Laporan Bot: LAPPUSAT.<periode>
 Daftar Session: SESI
 Buat Session: SESIBUAT.<id>.<nomoradmin>.<nomorwa>.<label>

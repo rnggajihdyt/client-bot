@@ -161,6 +161,126 @@ export function verifyGlobalSecret(provided) {
   }
 }
 
+// ---- Webhook kontrak centralisasi (ICS -> bot, bagian 8) ----
+// Signature = HMAC-SHA256("<timestamp>.<raw_body>") dengan
+// ICS_BOT_WEBHOOK_SECRET; timestamp ditolak bila > 5 menit.
+const CENTRAL_EVENTS = new Set(['trx.final', 'deposit.final', 'transfer.received', 'account.status'])
+
+export function verifyCentralSignature(raw, timestamp, signature) {
+  const secret = process.env.ICS_BOT_WEBHOOK_SECRET || ''
+  if (!secret || !timestamp || !signature) return false
+  const ts = Date.parse(timestamp)
+  if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60 * 1000) return false
+  const want = 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex')
+  const got = String(signature)
+  if (want.length !== got.length) return false
+  try {
+    return timingSafeEqual(Buffer.from(want), Buffer.from(got))
+  } catch {
+    return false
+  }
+}
+
+export function isCentralEvent(payload) {
+  return typeof payload?.event === 'string' && CENTRAL_EVENTS.has(payload.event)
+}
+
+function ensureWebhookEvents(db) {
+  db.raw.exec(`
+    CREATE TABLE IF NOT EXISTS bot_webhook_events (
+      event_id TEXT NOT NULL,
+      event TEXT NOT NULL,
+      processed_at TEXT NOT NULL,
+      PRIMARY KEY (event, event_id)
+    );
+  `)
+}
+
+function centralClient() {
+  return globalThis.__waRuntime?.clients?.get?.(pusatSessionId())
+}
+
+function sendCentral(jid, text) {
+  const client = centralClient()
+  if (!client || !jid) return
+  client.message.send(jid, text).catch(() => {})
+}
+
+function notifyCentralTrx(d) {
+  const at = new Date()
+  const ok = d.status === 'success'
+  const text = formatOrderStatus({
+    kode: d.product_code || '',
+    tujuan: displayNohp(d.dest_number || ''),
+    status: ok ? 'sukses' : 'gagal',
+    detail: ok ? '' : cleanSupplierReason(d.message || '', { forMitra: true }),
+    harga: ok ? d.harga_final : null,
+    sn: ok ? d.sn || '' : '',
+    saldo: Number(d.saldo_after) || 0,
+    at,
+  })
+  sendCentral(toJid(d.buyer_phone || ''), text)
+}
+
+function notifyCentralDeposit(d) {
+  if (d.status !== 'success' && d.status !== 'failed') return
+  const credit = Number(d.amount ?? d.base_amount) || 0
+  const after = Number(d.saldo_after) || 0
+  const { tanggal, jam } = wibStamp()
+  const text =
+    d.status === 'success'
+      ? `Saldo Anda ditambahkan Rp. ${formatRupiah(credit)} (Tiket deposit DEPOSIT).\n` +
+        `Total Saldo ${formatRupiah(Math.max(0, after - credit))} + ${formatRupiah(credit)} = ${formatRupiah(after)}.\n` +
+        `${tanggal} ${jam}`
+      : `Deposit ${d.refid || ''} gagal.`
+  sendCentral(toJid(d.phone || ''), text)
+}
+
+function notifyCentralTransfer(d) {
+  const after = Number(d.saldo_after) || 0
+  const amount = Number(d.amount) || 0
+  const { tanggal, jam } = wibStamp()
+  const note = d.note ? ` (${d.note})` : ''
+  const text =
+    `Saldo Anda ditambahkan Rp. ${formatRupiah(amount)} dari transfer ${d.from_code || '-'}${note}.\n` +
+    `Total Saldo ${formatRupiah(Math.max(0, after - amount))} + ${formatRupiah(amount)} = ${formatRupiah(after)}.\n` +
+    `${tanggal} ${jam}`
+  sendCentral(toJid(d.to_phone || ''), text)
+}
+
+export function handleCentralBotWebhook(
+  logger,
+  { raw, timestamp, signature, event, icsDb = getIcsDb(config.icsUsersPath) } = {}
+) {
+  if (!verifyCentralSignature(raw, timestamp, signature)) throw new Error('signature webhook tidak valid')
+  let payload
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    throw new Error('body bukan JSON')
+  }
+  if (!isCentralEvent(payload)) throw new Error('event webhook tidak dikenal')
+  if (event && event !== payload.event) throw new Error('event header tidak cocok')
+  const id = String(payload.id ?? '')
+  if (!id) throw new Error('event id wajib ada')
+  ensureWebhookEvents(icsDb)
+  const seen = icsDb.raw
+    .prepare(`SELECT event_id FROM bot_webhook_events WHERE event = ? AND event_id = ?`)
+    .get(payload.event, id)
+  if (seen) return { duplicate: true, id }
+  const d = payload.data ?? {}
+  if (payload.event === 'trx.final') notifyCentralTrx(d)
+  else if (payload.event === 'deposit.final') notifyCentralDeposit(d)
+  else if (payload.event === 'transfer.received') notifyCentralTransfer(d)
+  else if (payload.event === 'account.status') {
+    logger?.info?.({ userId: d.user_id, status: d.status, network: d.network_status }, 'account status event')
+  }
+  icsDb.raw
+    .prepare(`INSERT OR IGNORE INTO bot_webhook_events (event_id, event, processed_at) VALUES (?, ?, ?)`)
+    .run(id, payload.event, new Date().toISOString())
+  return { duplicate: false, id, event: payload.event }
+}
+
 // Deteksi payload deposit (event diawali 'deposit.'). Order webhook tak punya
 // field `event` bernilai deposit.*, jadi tak bentrok.
 export function isDepositEvent(payload) {
@@ -364,7 +484,14 @@ export function startWebhookServer(logger) {
           } catch {
             throw new Error('body bukan JSON')
           }
-          if (isDepositEvent(payload)) {
+          if (isCentralEvent(payload)) {
+            handleCentralBotWebhook(logger, {
+              raw: body,
+              event: req.headers['x-ics-event'],
+              timestamp: req.headers['x-ics-timestamp'],
+              signature: req.headers['x-ics-signature'],
+            })
+          } else if (isDepositEvent(payload)) {
             handleBotDepositWebhook(logger, { raw: body, secret: req.headers['x-global-secret'] })
           } else {
             handleBotWebhook(logger, { raw: body, signature: req.headers['x-signature'] })

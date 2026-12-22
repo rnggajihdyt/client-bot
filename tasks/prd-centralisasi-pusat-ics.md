@@ -332,64 +332,64 @@ Sumber lokal pusat yang perlu ditangani:
 ## 13. User Stories dan Acceptance Criteria
 
 ### US-01: ICS menjadi sumber kebenaran akun dan jaringan
-- [ ] ICS memiliki tabel referral, nomor pengguna, markup jaringan, ledger komisi (`commission_ledger`), token bot, transfer, dan audit. Mutasi saldo memakai `rekap` yang sudah ada.
-- [ ] Setiap akun punya `referral_code` unik dan tautan pendaftaran.
-- [ ] Semua akun lama mendapat kode referral melalui backfill idempoten.
+- [x] ICS memiliki tabel referral, nomor pengguna, markup jaringan, ledger komisi (`commission_ledger`), token bot, transfer, dan audit. Mutasi saldo memakai `rekap` yang sudah ada.
+- [x] Setiap akun punya `referral_code` unik dan tautan pendaftaran.
+- [x] Semua akun lama mendapat kode referral melalui backfill idempoten.
 
 ### US-02: Pendaftaran wajib referral dan aktif otomatis
-- [ ] Register web tanpa referral ditolak.
-- [ ] Register web dengan referral valid mengikat `referred_by_user_id` ke sponsor dan akun otomatis menjadi downline langsung sponsor.
-- [ ] Register web dan bot dengan referral valid membuat akun ICS langsung `verif = 1` dan `is_active = 1` tanpa persetujuan admin.
-- [ ] Register bot memakai `DAFTAR`/`REG` lama dan menetapkan sponsor ke pelaksana.
-- [ ] Referral diri sendiri, siklus, sponsor nonaktif, nomor duplikat, dan email duplikat ditolak.
-- [ ] Sumber aktivasi awal tercatat di audit ICS dengan nilai `web_referral`, `bot_downline`, `migration`, atau `admin_ics`.
+- [x] Register web tanpa referral ditolak.
+- [x] Register web dengan referral valid mengikat `referred_by_user_id` ke sponsor dan akun otomatis menjadi downline langsung sponsor.
+- [x] Register web dan bot dengan referral valid membuat akun ICS langsung `verif = 1` dan `is_active = 1` tanpa persetujuan admin.
+- [x] Register bot memakai `DAFTAR`/`REG` lama dan menetapkan sponsor ke pelaksana.
+- [x] Referral diri sendiri, siklus, sponsor nonaktif, nomor duplikat, dan email duplikat ditolak.
+- [x] Sumber aktivasi awal tercatat di audit ICS dengan nilai `web_referral`, `bot_downline`, `migration`, atau `admin_ics`.
 
 ### US-02A: Nonaktif sistem dan admin hanya bisa dibuka admin
-- [ ] Nonaktif massal berdasarkan periode evaluasi menetapkan `is_active = 0` dan mengisi `deactivated_at`, `deactivated_by`, serta `deactivate_reason` berupa teks dari admin.
-- [ ] Admin ICS dapat menonaktifkan akun dengan metadata yang sama.
-- [ ] Tidak ada kode alasan baku khusus untuk nonaktif massal atau admin.
-- [ ] `NA` upline hanya menonaktifkan `network_status` dan memblokir akses web serta bot downline.
-- [ ] `A` upline tidak dapat mengaktifkan akun yang `is_active = 0`; ICS menolak dengan kode khusus.
-- [ ] Hanya aksi admin ICS yang dapat mengubah `is_active` kembali menjadi 1 setelah nonaktif sistem atau admin.
-- [ ] Setelah admin ICS mengaktifkan kembali, akses web dan bot mengikuti `network_status` terakhir.
-- [ ] Login, sesi aktif, dan endpoint web menolak downline dengan `network_status = inactive`.
+- [x] Nonaktif massal berdasarkan periode evaluasi menetapkan `is_active = 0` dan mengisi `deactivated_at`, `deactivated_by`, serta `deactivate_reason` berupa teks dari admin.
+- [x] Admin ICS dapat menonaktifkan akun dengan metadata yang sama.
+- [x] Tidak ada kode alasan baku khusus untuk nonaktif massal atau admin.
+- [x] `NA` upline hanya menonaktifkan `network_status` dan memblokir akses web serta bot downline.
+- [x] `A` upline tidak dapat mengaktifkan akun yang `is_active = 0`; ICS menolak dengan kode khusus.
+- [x] Hanya aksi admin ICS yang dapat mengubah `is_active` kembali menjadi 1 setelah nonaktif sistem atau admin.
+- [x] Setelah admin ICS mengaktifkan kembali, akses web dan bot mengikuti `network_status` terakhir.
+- [x] Login, sesi aktif, dan endpoint web menolak downline dengan `network_status = inactive`.
 
 ### US-03: Aktivasi bot dan email
-- [ ] Downline baru menerima OTP di WhatsApp terdaftar.
-- [ ] OTP diverifikasi ICS, lalu pengguna wajib mengisi email sebelum token bot diterbitkan.
-- [ ] Aktivasi bot tidak mengubah `is_active` atau `verif` akun.
-- [ ] Akun hasil migrasi tanpa PIN menetapkan PIN ICS saat aktivasi.
-- [ ] Operasi transaksi ditolak dengan pesan yang sesuai jika email belum ada.
-- [ ] Bot tidak menyimpan PIN dan tidak mencatat token di log.
+- [x] Downline baru menerima OTP di WhatsApp terdaftar.
+- [x] OTP diverifikasi ICS, lalu pengguna wajib mengisi email sebelum token bot diterbitkan.
+- [x] Aktivasi bot tidak mengubah `is_active` atau `verif` akun.
+- [x] Akun hasil migrasi tanpa PIN menetapkan PIN ICS saat aktivasi.
+- [x] Operasi transaksi ditolak dengan pesan yang sesuai jika email belum ada.
+- [x] Bot tidak menyimpan PIN dan tidak mencatat token di log.
 
 ### US-04: Harga bertingkat dan komisi semua leluhur
-- [ ] Harga efektif = harga dasar + jumlah markup edge pada lintasan pembeli ke root.
-- [ ] Prioritas MP > MP2 > markup umum berlaku per edge.
-- [ ] Semua leluhur menerima komisi sesuai markup edge masing-masing hanya setelah transaksi final sukses.
-- [ ] Setiap penerimaan komisi tercatat sebagai `commission_in` di `commission_ledger` dengan `komisi_after`.
-- [ ] Transaksi pending belum mencatat komisi; transaksi gagal tidak mencatat komisi dan melepas hold.
-- [ ] Perhitungan dan pencatatan komisi idempoten per refid.
+- [x] Harga efektif = harga dasar + jumlah markup edge pada lintasan pembeli ke root.
+- [x] Prioritas MP > MP2 > markup umum berlaku per edge.
+- [x] Semua leluhur menerima komisi sesuai markup edge masing-masing hanya setelah transaksi final sukses.
+- [x] Setiap penerimaan komisi tercatat sebagai `commission_in` di `commission_ledger` dengan `komisi_after`.
+- [x] Transaksi pending belum mencatat komisi; transaksi gagal tidak mencatat komisi dan melepas hold.
+- [x] Perhitungan dan pencatatan komisi idempoten per refid.
 
 ### US-05: Semua saldo dan mutasi di ICS
-- [ ] Bot pusat tidak lagi menulis saldo, komisi, hold, atau mutasi ke SQLite lokal.
-- [ ] `SAL`, `SD`, `REK`, `REK2`, `LAP` membaca ICS.
-- [ ] `TUKAR` memindahkan komisi ke saldo belanja di ICS dalam satu transaksi: satu baris `commission_out` di `commission_ledger` dan satu baris `DEPOSIT` masuk di `rekap` dengan saldo awal/akhir.
-- [ ] `ADD`, `TRANS`, `BATALTRANS` hanya ke downline langsung dan tercatat di ICS.
-- [ ] Owner `TOPUP`/`KSAL` mengubah saldo ICS target dengan audit.
+- [x] Bot pusat tidak lagi menulis saldo, komisi, hold, atau mutasi ke SQLite lokal.
+- [x] `SAL`, `SD`, `REK`, `REK2`, `LAP` membaca ICS.
+- [x] `TUKAR` memindahkan komisi ke saldo belanja di ICS dalam satu transaksi: satu baris `commission_out` di `commission_ledger` dan satu baris `DEPOSIT` masuk di `rekap` dengan saldo awal/akhir.
+- [x] `ADD`, `TRANS`, `BATALTRANS` hanya ke downline langsung dan tercatat di ICS.
+- [x] Owner `TOPUP`/`KSAL` mengubah saldo ICS target dengan audit.
 
 ### US-06: Order dan deposit lewat ICS
-- [ ] Order bot memakai token pengguna scoped dan harga dihitung ICS.
-- [ ] Hold saldo aktif selama pending; refund hold saat gagal; potong final saat sukses.
-- [ ] Deposit dibuat atas akun pengguna sendiri dan dikreditkan ICS.
-- [ ] Bot menerima webhook final dan mengirim notifikasi ke nomor pengguna tanpa menyebut "ICS".
-- [ ] `CEK` dan `TIKET` mengambil data dari ICS.
+- [x] Order bot memakai token pengguna scoped dan harga dihitung ICS.
+- [x] Hold saldo aktif selama pending; refund hold saat gagal; potong final saat sukses.
+- [x] Deposit dibuat atas akun pengguna sendiri dan dikreditkan ICS.
+- [x] Bot menerima webhook final dan mengirim notifikasi ke nomor pengguna tanpa menyebut "ICS".
+- [x] `CEK` dan `TIKET` mengambil data dari ICS.
 
 ### US-07: Command dan menu tetap kompatibel
-- [ ] Format command lama tetap dikenali sesuai tabel command.
-- [ ] `REF` tersedia dan tercantum di `FORMAT2` kubu pusat.
-- [ ] `FORMAT10` tidak lagi memuat `WD`.
-- [ ] Perintah yang dipindahkan ke web tidak lagi dijalankan bot pusat.
-- [ ] Balasan tidak memuat karakter section sign dan tidak memuat kata "ICS" ke pengguna biasa/asing.
+- [x] Format command lama tetap dikenali sesuai tabel command.
+- [x] `REF` tersedia dan tercantum di `FORMAT2` kubu pusat.
+- [x] `FORMAT10` tidak lagi memuat `WD`.
+- [x] Perintah yang dipindahkan ke web tidak lagi dijalankan bot pusat.
+- [x] Balasan tidak memuat karakter section sign dan tidak memuat kata "ICS" ke pengguna biasa/asing.
 
 ### US-08: Migrasi penuh dan cutover aman
 - [ ] Migrasi memetakan seluruh pohon downline, nomor, markup, saldo, dan komisi.

@@ -16,10 +16,18 @@ import { createHumanController } from './human.js'
 import { tryDirectOrder } from './commands/supplier.js'
 import { stripSupplierLabel } from './orders.js'
 import { getIcsDb } from './icsuser/db.js'
-import { resolvePusatIdentity } from './icsuser/identity.js'
+import { resolvePusatIdentityIcs } from './icsuser/identity.js'
 import { routePusat } from './icsuser/router.js'
 import { pusatReplyText } from './icsuser/notify.js'
-import { handlePusatCommand, isPusatCommand, tryPusatDirectOrder, listPusatCommandNames } from './icsuser/commands.js'
+import { createIcsApi } from './icsuser/api.js'
+import {
+  handlePusatCommandIcs,
+  isPusatCommandIcs,
+  listPusatCommandNamesIcs,
+  tryPusatDirectOrderIcs,
+  errorText as pusatErrorText,
+} from './icsuser/commands-ics.js'
+import { startActivation, verifyOtp, completeActivation, getActivationState } from './icsuser/activation.js'
 import { wdSettings } from './icsuser/withdraw.js'
 import { ensureBotSchema } from './icsuser/ledger.js'
 import { teksLappusat } from './icsuser/report.js'
@@ -38,10 +46,20 @@ const sessionPath = (id) => `${SESSION_DIR}/${id}.sqlite`
 
 // DB global ICS hidup satu per proses (sama seperti katalog): semua sesi pusat
 // membaca identitas uplink dari file ini.
-let icsDbHandle = null
 function icsUserDb() {
-  if (!icsDbHandle) icsDbHandle = getIcsDb(config.icsUsersPath)
-  return icsDbHandle
+  return getIcsDb(config.icsUsersPath)
+}
+
+// Adapter kontrak centralisasi (service auth). Dibuat lazy supaya global fetch
+// yang diganti test/supervisor terpakai.
+let icsApiHandle = null
+function icsApiClient() {
+  if (!icsApiHandle)
+    icsApiHandle = createIcsApi({
+      baseUrl: config.icsApiBase,
+      serviceKey: config.botServiceKey || process.env.BOT_SERVICE_KEY || '',
+    })
+  return icsApiHandle
 }
 
 // Super admin (OWNERS) commands — handled before the mitra command table.
@@ -145,10 +163,13 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   const prefixFor = () => getPrefix(sessionId, commandPrefix)
   const db = openDb(sessionPath(sessionId))
   const unknownReplied = new Map()
+  // Email/PIN sementara saat aktivasi (PIN tidak pernah ditulis ke DB/log).
+  const activationPending = new Map()
   let dbClosed = false
   const closeDb = () => {
     if (dbClosed) return
     dbClosed = true
+    activationPending.clear()
     h.stop()
     db.close()
   }
@@ -169,6 +190,93 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       log.error({ err, remoteJid: event.key?.remoteJid }, 'unhandled message error')
     }
   })
+
+  async function handlePusatActivation(event, text, identity) {
+    const jid = event.key.remoteJid
+    const uid = String(identity.userId ?? '')
+    const phone = identity.nohp || normalizeNohp(identity.user?.phone)
+    const reply = (message) => safeSend(client, jid, stripSupplierLabel(message), undefined, log)
+    const api = icsApiClient()
+    const localDb = icsUserDb()
+    const parsed = parsePpob(text)
+    const cmd = String(parsed?.cmd ?? '').toLowerCase()
+    const args = parsed?.args ?? []
+
+    try {
+      const state = getActivationState(localDb, uid)
+      if (!state?.challenge_id || (cmd === 'aktivasi' && !args.length)) {
+        const started = await startActivation({
+          api,
+          db: localDb,
+          userId: uid,
+          phone,
+          sendOtp: async (to, otp) => {
+            try {
+              await client.message.send(
+                toJid(to),
+                `Kode OTP aktivasi bot Anda: ${otp}\nBerlaku 5 menit. Jangan bagikan kode ini kepada siapa pun.`
+              )
+              return true
+            } catch {
+              return false
+            }
+          },
+        })
+        return reply(
+          started.sent
+            ? 'Kode OTP sudah dikirim ke WhatsApp terdaftar. Balas OTP.<kode>.'
+            : 'Aktivasi dimulai, tetapi OTP gagal dikirim. Coba AKTIVASI lagi.'
+        )
+      }
+
+      if (cmd === 'otp' && args[0]) {
+        const verified = await verifyOtp({ api, db: localDb, userId: uid, otp: String(args[0]).trim() })
+        activationPending.set(uid, {})
+        if (verified.requires_email || verified.requires_pin) {
+          const steps = []
+          if (verified.requires_email) steps.push('EMAIL.<alamat>')
+          if (verified.requires_pin) steps.push('PINBARU.<4-6 digit>')
+          return reply(`OTP benar. Lengkapi aktivasi: ${steps.join(' lalu ')}.`)
+        }
+        const done = await completeActivation({ api, db: localDb, userId: uid })
+        if (done?.ok === false) return reply(pusatErrorText(done))
+        activationPending.delete(uid)
+        return reply('Aktivasi bot selesai. Silakan ulangi perintah Anda.')
+      }
+
+      const current = getActivationState(localDb, uid)
+      if (current?.stage !== 'profile') return reply('Balas OTP.<kode> untuk menyelesaikan verifikasi.')
+      const requiredEmail = Boolean(current.requires_email)
+      const requiredPin = Boolean(current.requires_pin)
+      const pending = activationPending.get(uid) ?? {}
+      if (cmd === 'email' && args.length) {
+        const email = String(args.join('.')).trim()
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply('Alamat email tidak valid.')
+        pending.email = email
+      } else if (cmd === 'pinbaru' && args.length === 1) {
+        if (!/^\d{4,6}$/.test(String(args[0]))) return reply('PIN harus 4-6 digit angka.')
+        pending.pin = String(args[0])
+      } else {
+        const steps = []
+        if (requiredEmail && !pending.email) steps.push('EMAIL.<alamat>')
+        if (requiredPin && !pending.pin) steps.push('PINBARU.<4-6 digit>')
+        return reply(`Lengkapi aktivasi: ${steps.join(' lalu ')}.`)
+      }
+      activationPending.set(uid, pending)
+      if ((requiredEmail && !pending.email) || (requiredPin && !pending.pin)) {
+        const steps = []
+        if (requiredEmail && !pending.email) steps.push('EMAIL.<alamat>')
+        if (requiredPin && !pending.pin) steps.push('PINBARU.<4-6 digit>')
+        return reply(`Data diterima. Lanjutkan: ${steps.join(' lalu ')}.`)
+      }
+      const done = await completeActivation({ api, db: localDb, userId: uid, email: pending.email, pin: pending.pin })
+      if (done?.ok === false) return reply(pusatErrorText(done))
+      activationPending.delete(uid)
+      return reply('Aktivasi bot selesai. Silakan ulangi perintah Anda.')
+    } catch (err) {
+      return reply(pusatErrorText(err))
+    }
+  }
 
   async function handleMessage(event) {
     if (event.key.fromMe) return
@@ -200,10 +308,38 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     const pusatSession = registry.isBootstrapSession(sessionId) && !registry.getSession(sessionId)?.admin_nohp
     let pusatIdentity = null
     if (pusatSession) {
-      pusatIdentity = resolvePusatIdentity({ icsDb: icsUserDb(), sessionDb: db, numbers })
+      const api = icsApiClient()
+      try {
+        pusatIdentity = await resolvePusatIdentityIcs({ api, numbers })
+      } catch (err) {
+        log.warn({ err: err?.message }, 'resolve identity failed')
+        pusatIdentity = { kind: isSuper ? 'foreign' : 'error' }
+      }
+      // Akun ada di ICS tapi token bot lokal belum ada (belum aktivasi / DB
+      // hilang): arahkan ke alur OTP + email + PIN.
+      if (pusatIdentity.kind === 'user') {
+        const uid = pusatIdentity.userId
+        const tokens = uid != null ? icsUserDb().getTokens?.(uid) : null
+        if (!tokens?.access_token) pusatIdentity = { ...pusatIdentity, kind: 'needs-activation' }
+      }
+      if (pusatIdentity.kind === 'needs-activation' && icsUserDb().getTokens?.(pusatIdentity.userId)?.access_token) {
+        icsUserDb().clearTokens(pusatIdentity.userId)
+      }
       // Owner (isSuper) tak pernah diblokir rute: ia tetap bisa menjangkau menu
-      // super walau nomornya juga terikat sebagai uplink.
+      // super walau nomornya juga terikat sebagai akun ICS.
       if (!isSuper) {
+        if (pusatIdentity.kind === 'error') {
+          await h.onIncoming()
+          if (config.autoRead) await markRead(client, event)
+          await safeSend(client, event.key.remoteJid, 'Gagal memeriksa akun, coba lagi nanti.', undefined, log)
+          return
+        }
+        if (pusatIdentity.kind === 'needs-activation') {
+          await h.onIncoming()
+          if (config.autoRead) await markRead(client, event)
+          await handlePusatActivation(event, text, pusatIdentity)
+          return
+        }
         const decision = routePusat({ identity: pusatIdentity })
         if (!decision.proceed) {
           await h.onIncoming()
@@ -259,18 +395,20 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     const superApiKey = isSuper && extractApiKey(text) && !db.getSetting('ics_apikey')
     if (!parsed) return
 
-    // Rute command kubu pengguna (uplink/downline) lebih dulu, sebelum guard
+    // Rute command kubu pengguna (akun ICS) lebih dulu, sebelum guard
     // tenant/super. Command pusat tak didaftarkan ke registry global.
-    // Owner yang juga uplink tetap boleh menjalankan command owner/super:
+    // Owner yang juga akun ICS tetap boleh menjalankan command owner/super:
     // biarkan jatuh ke routing owner di bawah, hak owner tetap aktif.
     const pusatKind = pusatIdentity?.kind
+    const actorPhone = normalizeNohp(numbers[0] ?? '')
     const ownerOverride =
       isSuper &&
       (OWNER_PUSAT_CMDS.has(parsed.cmd) ||
         SUPER_COMMANDS.has(parsed.cmd) ||
         SUPER_ONLY_COMMANDS.has(parsed.cmd) ||
-        parsed.cmd === 'topup')
-    if ((pusatKind === 'uplink' || pusatKind === 'downline') && !ownerOverride) {
+        parsed.cmd === 'topup' ||
+        parsed.cmd === 'ksal')
+    if (['user', 'uplink', 'downline'].includes(pusatKind) && !ownerOverride) {
       const pctx = {
         client,
         event,
@@ -280,15 +418,18 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         sessionId,
         db,
         icsDb: icsUserDb(),
+        icsApi: icsApiClient(),
+        identity: pusatIdentity,
         pusatIdentity,
-        icsUser: pusatIdentity?.kind === 'uplink' ? pusatIdentity.user : null,
+        icsUser: pusatIdentity?.user ?? null,
+        actorPhone,
         pusatReply: (t) => (pusatIdentity ? pusatReplyText(pusatIdentity, t) : t),
         isSuper,
         owners,
       }
-      if (isPusatCommand(parsed.cmd)) {
+      if (isPusatCommandIcs(parsed.cmd)) {
         try {
-          await handlePusatCommand({ ...pctx, cmd: parsed.cmd })
+          await handlePusatCommandIcs({ ...pctx, cmd: parsed.cmd })
         } catch (err) {
           log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
           await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
@@ -296,23 +437,23 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
         return
       }
       // Shorthand beli tanpa prefix: "KODE TUJUAN" / "TUJUAN KODE" (juga titik
-      // & multi baris), hanya bila kode cocok katalog bot. Mirip tenant.
-      if (await tryPusatDirectOrder(pctx)) return
+      // & multi baris), hanya bila kode cocok produk pengguna di ICS.
+      if (await tryPusatDirectOrderIcs(pctx)) return
       // Format tak dikenal untuk kubu pengguna: sarankan command pusat terdekat.
-      const near = nearestCommand(parsed.cmd, listPusatCommandNames())
+      const near = nearestCommand(parsed.cmd, listPusatCommandNamesIcs())
       const hint = near ? `Mungkin maksud Anda: ${near.toUpperCase()}` : `Ketik FORMAT untuk daftar format.`
       await safeSend(client, event.key.remoteJid, `Format tdk dikenal.\nSaran :\n${hint}`, undefined, log)
       return
     }
 
     // Sesi pusat: menu selalu menu kubu pengguna, bukan menu tenant (TIKET/QRIS)
-    // maupun super. Uplink/downline sudah ditangani blok di atas; sisanya di sini
+    // maupun super. Pengguna ICS sudah ditangani blok di atas; sisanya di sini
     // berarti owner (super) atau identitas pusat lain yang bukan pengguna.
     if (pusatSession && PUSAT_MENU_CMDS.has(parsed.cmd)) {
       const menuIdentity = pusatIdentity ?? { kind: 'foreign' }
       const menuKey = parsed.cmd === 'menu' ? 'format' : parsed.cmd
       try {
-        await handlePusatCommand({
+        await handlePusatCommandIcs({
           client,
           event,
           args: parsed.args,
@@ -321,8 +462,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           sessionId,
           db,
           icsDb: icsUserDb(),
+          icsApi: icsApiClient(),
+          identity: menuIdentity,
           pusatIdentity: menuIdentity,
-          icsUser: menuIdentity.kind === 'uplink' ? menuIdentity.user : null,
+          icsUser: menuIdentity.user ?? null,
+          actorPhone,
           pusatReply: (t) => pusatReplyText(menuIdentity, t),
           cmd: menuKey,
           isSuper,
@@ -335,11 +479,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       return
     }
 
-    // Owner pusat di sesi pusat: TOPUP tanpa PIN (tanpa identitas uplink/downline).
-    if (pusatSession && isSuper && parsed.cmd === 'topup') {
+    // Owner pusat di sesi pusat: TOPUP/KSAL tanpa PIN (tanpa identitas pengguna).
+    if (pusatSession && isSuper && (parsed.cmd === 'topup' || parsed.cmd === 'ksal')) {
       const ownIdentity = pusatIdentity ?? { kind: 'foreign' }
       try {
-        await handlePusatCommand({
+        await handlePusatCommandIcs({
           client,
           event,
           args: parsed.args,
@@ -348,8 +492,11 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
           sessionId,
           db,
           icsDb: icsUserDb(),
+          icsApi: icsApiClient(),
+          identity: ownIdentity,
           pusatIdentity: ownIdentity,
-          icsUser: ownIdentity.kind === 'uplink' ? ownIdentity.user : null,
+          icsUser: ownIdentity.user ?? null,
+          actorPhone,
           pusatReply: (t) => pusatReplyText(ownIdentity, t),
           cmd: parsed.cmd,
           isSuper,
@@ -362,8 +509,46 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       return
     }
 
-    // Owner pusat: proses ajuan tarik uplink + setting WD. Dipisah dari super
-    // (SESI/LAPTRX) supaya bisa dipakai owner mana pun di sesi pusat.
+    // Owner pusat di sesi pusat: laporan global dari ICS. WD sudah pindah ke web.
+    if (pusatSession && isSuper && parsed.cmd === 'lappusat') {
+      const ownIdentity = pusatIdentity ?? { kind: 'foreign' }
+      try {
+        await handlePusatCommandIcs({
+          client,
+          event,
+          args: parsed.args,
+          rawText: text,
+          log,
+          sessionId,
+          db,
+          icsDb: icsUserDb(),
+          icsApi: icsApiClient(),
+          identity: ownIdentity,
+          pusatIdentity: ownIdentity,
+          actorPhone,
+          pusatReply: (t) => pusatReplyText(ownIdentity, t),
+          cmd: parsed.cmd,
+          isSuper,
+          owners,
+        })
+      } catch (err) {
+        log.error({ err, cmd: parsed.cmd }, 'pusat command failed')
+        await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+      }
+      return
+    }
+    if (pusatSession && isSuper && parsed.cmd === 'wd') {
+      await safeSend(
+        client,
+        event.key.remoteJid,
+        'Pengaturan penarikan dan komisi sudah tersedia di web.',
+        undefined,
+        log
+      )
+      return
+    }
+
+    // Owner pusat legacy (sesi tenant): pengaturan WD + laporan lokal tenant.
     if (isSuper && OWNER_PUSAT_CMDS.has(parsed.cmd)) {
       await handleOwnerPusat(event, parsed)
       return

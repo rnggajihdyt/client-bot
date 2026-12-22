@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { nohpVariants, normalizeNohp } from '../utils.js'
+import { encryptToken, decryptToken } from './tokenStore.js'
 
 // DB global kubu pengguna ICS (satu file untuk semua uplink). Terpisah dari DB
 // sesi karena identitas ICS tidak milik satu tenant.
@@ -65,6 +66,18 @@ CREATE TABLE IF NOT EXISTS bot_katalog_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- State aktivasi bot. Challenge sebenarnya di ICS; di sini hanya tautan
+-- user_id -> challenge_id + activation_token singkat untuk lanjut email/PIN.
+CREATE TABLE IF NOT EXISTS bot_activations (
+  user_id TEXT PRIMARY KEY,
+  phone TEXT NOT NULL DEFAULT '',
+  challenge_id TEXT NOT NULL DEFAULT '',
+  activation_token TEXT NOT NULL DEFAULT '',
+  stage TEXT NOT NULL DEFAULT 'otp',
+  expires_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
 `
 
 const STATE_TTL_MS = 10 * 60 * 1000
@@ -73,6 +86,26 @@ export function openIcsDb(path) {
   mkdirSync(dirname(path), { recursive: true })
   const raw = new DatabaseSync(path)
   raw.exec(SCHEMA)
+
+  // Kolom link thin-client (token bot scoped + metadata referral). Migrasi
+  // ringan aman untuk file ics_users lama.
+  const linkCols = {
+    referral_code: `TEXT NOT NULL DEFAULT ''`,
+    email: `TEXT NOT NULL DEFAULT ''`,
+    bot_activated: `INTEGER NOT NULL DEFAULT 0`,
+    access_token_ref: `TEXT NOT NULL DEFAULT ''`,
+    refresh_token_ref: `TEXT NOT NULL DEFAULT ''`,
+    access_expires_at: `TEXT NOT NULL DEFAULT ''`,
+    refresh_expires_at: `TEXT NOT NULL DEFAULT ''`,
+  }
+  try {
+    const have = new Set(raw.prepare(`PRAGMA table_info(ics_users)`).all().map((r) => r.name))
+    for (const [col, def] of Object.entries(linkCols)) {
+      if (!have.has(col)) raw.exec(`ALTER TABLE ics_users ADD COLUMN ${col} ${def}`)
+    }
+  } catch {
+    // lanjut: kolom sudah ada / tabel baru dibuat dari skema
+  }
 
   const db = { raw, path, close: () => raw.close() }
 
@@ -299,6 +332,85 @@ export function openIcsDb(path) {
       return { ok: true, user: db.findByIcsUserId(icsUserId) }
     })
   }
+
+  // ---- link thin-client: token bot scoped terenkripsi ----
+  // `accessRef`/`refreshRef` adalah ciphertext dari tokenStore; token polos
+  // tidak pernah ditulis ke DB maupun log.
+  db.linkAccount = ({ userId, phone, nama = '', kodeReseller = '', referralCode = '', email = '', botActivated = true }) => {
+    const id = String(userId)
+    const n = normalizeNohp(phone)
+    if (!id || !n) return { ok: false, error: 'nomor tidak valid' }
+    const holder = db.findByNohp(n)
+    if (holder && String(holder.ics_user_id) !== id) return { ok: false, error: 'nomor sudah terikat akun lain' }
+    const now = new Date().toISOString()
+    return db.tx(() => {
+      const existing = db.findByIcsUserId(id)
+      if (existing) {
+        raw
+          .prepare(
+            `UPDATE ics_users SET nama = ?, kode_reseller = ?, wa_nohp = ?, referral_code = ?,
+               email = ?, bot_activated = ?, updated_at = ? WHERE ics_user_id = ?`
+          )
+          .run(nama || existing.nama, kodeReseller || existing.kode_reseller, n, referralCode || existing.referral_code,
+            email || existing.email, botActivated ? 1 : 0, now, id)
+      } else {
+        raw
+          .prepare(
+            `INSERT INTO ics_users (ics_user_id, nama, kode_reseller, wa_nohp, pin_hash, token_ref, aktif,
+               referral_code, email, bot_activated, created_at, updated_at)
+             VALUES (?, ?, ?, ?, '', '', 1, ?, ?, ?, ?, ?)`
+          )
+          .run(id, nama, kodeReseller, n, referralCode, email, botActivated ? 1 : 0, now, now)
+      }
+      if (!existing || existing.wa_nohp !== n) {
+        const bound = db.bindNomor(id, n)
+        if (!bound.ok) throw new Error(bound.error)
+      }
+      return { ok: true, user: db.findByIcsUserId(id) }
+    })
+  }
+
+  db.saveTokens = (userId, { accessToken, refreshToken, expiresIn, refreshExpiresAt } = {}) => {
+    const id = String(userId)
+    const now = Date.now()
+    const accessExp = new Date(now + Math.max(0, Number(expiresIn) || 900) * 1000).toISOString()
+    return raw
+      .prepare(
+        `UPDATE ics_users SET access_token_ref = ?, refresh_token_ref = ?, access_expires_at = ?,
+           refresh_expires_at = ?, updated_at = ? WHERE ics_user_id = ?`
+      )
+      .run(
+        encryptToken(accessToken ?? ''),
+        encryptToken(refreshToken ?? ''),
+        accessExp,
+        refreshExpiresAt ?? new Date(now + 30 * 24 * 3600 * 1000).toISOString(),
+        new Date(now).toISOString(),
+        id
+      ).changes
+  }
+
+  db.clearTokens = (userId) =>
+    raw
+      .prepare(
+        `UPDATE ics_users SET access_token_ref = '', refresh_token_ref = '', access_expires_at = '',
+           refresh_expires_at = '', updated_at = ? WHERE ics_user_id = ?`
+      )
+      .run(new Date().toISOString(), String(userId)).changes
+
+  db.getTokens = (userId) => {
+    const row = db.findByIcsUserId(userId)
+    if (!row) return { access_token: '', refresh_token: '' }
+    return {
+      access_token: decryptToken(row.access_token_ref || ''),
+      refresh_token: decryptToken(row.refresh_token_ref || ''),
+      access_expires_at: row.access_expires_at || '',
+      refresh_expires_at: row.refresh_expires_at || '',
+    }
+  }
+
+  db.findByUserId = (userId) => raw.prepare(`SELECT * FROM ics_users WHERE ics_user_id = ?`).get(String(userId))
+  db.findByReferralCode = (code) =>
+    raw.prepare(`SELECT * FROM ics_users WHERE UPPER(referral_code) = UPPER(?)`).get(String(code ?? ''))
 
   return db
 }
