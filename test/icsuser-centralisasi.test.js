@@ -81,6 +81,82 @@ test('api: error code dipetakan ke IcsApiError dan refresh memakai fetchImpl yan
   assert.equal(calls.at(-1).opts.headers.Authorization, 'Bearer a2')
 })
 
+test('api: token dicabut membersihkan sesi lokal tanpa mencoba refresh', async () => {
+  const calls = []
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url: String(url), opts })
+    return jsonResponse(401, {
+      success: false,
+      code: 'TOKEN_REVOKED',
+      message: 'Sesi bot berakhir, silakan aktivasi ulang',
+    })
+  }
+  let saved = null
+  const api = createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl })
+  const session = createUserSession({
+    api,
+    tokens: { access_token: 'a1', refresh_token: 'r1' },
+    saveTokens: async (t) => (saved = t),
+  })
+  const err = await session.withToken((t) => api.me(t)).catch((e) => e)
+  assert.equal(err.code, 'TOKEN_REVOKED')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer a1')
+  assert.equal(saved.access_token, '')
+  assert.equal(saved.refresh_token, '')
+})
+
+test('api: refresh token ditolak membersihkan sesi lokal', async () => {
+  const calls = []
+  const fetchImpl = async (url, opts) => {
+    calls.push({ url: String(url), opts })
+    if (String(url).endsWith('/api/bot/token/refresh'))
+      return jsonResponse(401, { success: false, code: 'REFRESH_TOKEN_INVALID', message: 'REFRESH_TOKEN_INVALID' })
+    return jsonResponse(401, { success: false, code: 'INVALID_TOKEN', message: 'Token tidak valid' })
+  }
+  let saved = null
+  const api = createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl })
+  const session = createUserSession({
+    api,
+    tokens: { access_token: 'a1', refresh_token: 'r1' },
+    saveTokens: async (t) => (saved = t),
+  })
+  const err = await session.withToken((t) => api.me(t)).catch((e) => e)
+  assert.equal(err.code, 'REFRESH_TOKEN_INVALID')
+  assert.equal(calls.length, 2)
+  assert.equal(saved.access_token, '')
+  assert.equal(saved.refresh_token, '')
+})
+
+test('command ICS: akses bot dicabut di web tampil pesan aktivasi, bukan kode mentah', async () => {
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith('/api/bot/me'))
+      return jsonResponse(401, { success: false, code: 'TOKEN_REVOKED', message: 'Sesi bot berakhir' })
+    return jsonResponse(404, { success: false, code: 'NOT_FOUND', message: 'not found' })
+  }
+  let tokens = { access_token: 'tok', refresh_token: 'ref' }
+  const sent = []
+  const ctx = {
+    client: { message: { send: async (_jid, text) => sent.push(text) } },
+    event: { key: { remoteJid: '0812@s.whatsapp.net' } },
+    args: [],
+    cmd: 'sal',
+    identity: { kind: 'user', userId: 1, user: {} },
+    icsDb: {
+      getTokens: () => tokens,
+      saveTokens: (_uid, t) => {
+        tokens = { ...tokens, access_token: t.accessToken, refresh_token: t.refreshToken }
+      },
+    },
+    icsApi: createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl }),
+  }
+  await handlePusatCommandIcs(ctx)
+  assert.match(sent.at(-1), /Akses bot sudah dicabut\. Ketik AKTIVASI/)
+  assert.doesNotMatch(sent.at(-1), /REFRESH_TOKEN_INVALID|TOKEN_REVOKED|ICS/)
+  assert.equal(tokens.access_token, '')
+  assert.equal(tokens.refresh_token, '')
+})
+
 test('resolve: membedakan aktif, nonaktif akun, nonaktif jaringan, belum aktivasi, asing', async () => {
   function apiFor(match) {
     return { resolve: async () => ({ success: true, data: { matches: match ? [match] : [] } }) }

@@ -213,13 +213,28 @@ export function icsApiFromEnv(env = process.env) {
 
 export function createUserSession({ api, tokens, saveTokens }) {
   let cur = tokens
+  const clear = async () => {
+    cur = null
+    await saveTokens?.({ access_token: '', refresh_token: '', expires_in: 0 })
+  }
   async function withToken(fn) {
     if (!cur?.access_token) throw new IcsApiError('Aktivasi bot belum selesai')
     try {
       return await fn(cur.access_token)
     } catch (err) {
-      if (!(err instanceof IcsApiError) || err.status !== 401 || !cur.refresh_token) throw err
-      const fresh = await api.refresh(cur.refresh_token)
+      if (!(err instanceof IcsApiError) || err.status !== 401) throw err
+      // Token sudah dicabut (mis. lewat web): jangan coba refresh, hapus sesi lokal.
+      if (err.code === 'TOKEN_REVOKED' || !cur.refresh_token) {
+        await clear()
+        throw err
+      }
+      let fresh
+      try {
+        fresh = await api.refresh(cur.refresh_token)
+      } catch (refreshError) {
+        if (refreshError instanceof IcsApiError && refreshError.status === 401) await clear()
+        throw refreshError
+      }
       const d = fresh?.data ?? {}
       if (!d.access_token) throw err
       cur = { access_token: d.access_token, refresh_token: d.refresh_token, expires_in: d.expires_in }
@@ -227,10 +242,7 @@ export function createUserSession({ api, tokens, saveTokens }) {
       try {
         return await fn(cur.access_token)
       } catch (retryError) {
-        if (retryError instanceof IcsApiError && retryError.status === 401) {
-          cur = null
-          await saveTokens?.({ access_token: '', refresh_token: '', expires_in: 0 })
-        }
+        if (retryError instanceof IcsApiError && retryError.status === 401) await clear()
         throw retryError
       }
     }
