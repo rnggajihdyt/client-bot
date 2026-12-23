@@ -28,7 +28,7 @@ const ERROR_TEXT = {
   REACTIVATION_ADMIN_ONLY: 'Akun dinonaktifkan sistem. Hanya admin yang dapat mengaktifkan kembali.',
   ACCOUNT_NOT_FOUND: 'Anda bukan mitra kami',
   NOT_DIRECT_DOWNLINE: NOT_DOWNLINE,
-  DOWNLINE_HAS_CHILDREN: 'Tidak bisa dihapus: masih memiliki downline',
+  DOWNLINE_HAS_CHILDREN: 'Tidak bisa dilepas: masih memiliki downline',
   INSUFFICIENT_SALDO: 'Saldo Anda tidak cukup',
   INSUFFICIENT_COMMISSION: 'Komisi Anda tidak cukup',
   PRODUCT_NOT_FOUND: 'Produk tidak ditemukan',
