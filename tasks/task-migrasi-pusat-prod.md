@@ -13,6 +13,13 @@ Sumber data prod:
 - Bot prod: commit `459b22e`
 - Endpoint `/api/bot/service/...` belum ada di ICS prod.
 
+Status implementasi lokal:
+
+- Endpoint `POST /api/bot/service/migrations/bot-pusat` sudah ada di ICS (`BotMigrationService.js`), idempoten per `batch_id` lewat tabel `bot_migration_batches`.
+- Script ekspor bot: `scripts/export-migrasi-pusat.mjs` (default dry-run, `--submit` untuk kirim ke ICS).
+- Test lokal lulus: ICS 431 pass, bot 225 pass; uji payload prod di DB lokal (rollback) menghasilkan 1 akun + 3 markup tanpa error.
+- Belum di-deploy ke prod. Butuh akses tulis `/home/production` atau operator yang menjalankan langkah deploy.
+
 Isi data pusat saat ini:
 
 - Tabel `agen`: 6 baris
