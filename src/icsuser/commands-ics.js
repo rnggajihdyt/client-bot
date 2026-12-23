@@ -49,6 +49,10 @@ const ERROR_TEXT = {
   BALANCE_NEGATIVE: 'Saldo tidak mencukupi untuk operasi ini',
   ACTIVATION_NOT_FOUND: 'Aktivasi tidak ditemukan',
   PIN_REQUIRED: 'PIN wajib untuk tukar sebagian',
+  INVALID_AMOUNT: 'Nominal tidak valid',
+  AMOUNT_INVALID: 'Nominal tidak valid',
+  WD_SETTINGS_INVALID: 'Nilai pengaturan tidak valid',
+  WD_SETTINGS_EMPTY: 'Isi minimal satu pengaturan',
   OWNER_UNAUTHORIZED: 'Akses owner tidak diizinkan',
   DATE_RANGE_INVALID: 'Rentang tanggal tidak valid',
   DATE_RANGE_TOO_LARGE: 'Rentang tanggal maksimal 1 tahun',
@@ -1053,6 +1057,34 @@ async function cmdBatalTiket(ctx) {
   }
 }
 
+// ================= WD (owner, setting tukar komisi uplink) =================
+async function cmdWd(ctx) {
+  if (!isOwner(ctx)) return send(ctx, OWNER_ONLY)
+  const actor = normalizeNohp(ctx.actorPhone ?? ctx.event?.key?.remoteJid?.split('@')[0] ?? '')
+  const [key, ...valParts] = ctx.args
+  try {
+    if (!key) {
+      const d = (await apiOf(ctx).ownerWdSettings({ actor_phone: actor }))?.data ?? {}
+      return send(
+        ctx,
+        `*Setting tukar komisi uplink*\n` +
+          `wd_min: Rp${formatRupiah(d.wd_min)}\n` +
+          `wd_fee: Rp${formatRupiah(d.wd_fee)}\n\n` +
+          `Ubah: WD.MIN.NOMINAL | WD.FEE.NOMINAL`
+      )
+    }
+    const val = parseNumber(valParts.join(''))
+    if (!Number.isInteger(val) || val < 0) return send(ctx, 'Nilai tidak valid')
+    const map = { min: 'wd_min', fee: 'wd_fee' }
+    const setting = map[String(key).toLowerCase()]
+    if (!setting) return send(ctx, 'Kunci tidak dikenal. Pakai MIN/FEE')
+    const d = (await apiOf(ctx).ownerUpdateWdSettings({ actor_phone: actor, [setting]: val }))?.data ?? {}
+    return send(ctx, `Setting ${setting} diubah menjadi Rp${formatRupiah(d[setting] ?? val)}.`)
+  } catch (err) {
+    return send(ctx, errorText(err))
+  }
+}
+
 // ================= LAPPUSAT =================
 async function cmdLappusat(ctx) {
   if (!isOwner(ctx)) return send(ctx, OWNER_ONLY)
@@ -1129,6 +1161,7 @@ const HANDLERS = {
   beli: cmdBeli,
   tiket: cmdTiket,
   batal: cmdBatalTiket,
+  wd: cmdWd,
   lappusat: cmdLappusat,
 }
 

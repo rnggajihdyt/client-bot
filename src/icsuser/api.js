@@ -105,6 +105,10 @@ export function createIcsApi({ baseUrl, serviceKey, fetchImpl } = {}) {
       call(baseUrl, '/api/bot/service/owner/balance', { method: 'POST', body, auth: svc() }),
     ownerReports: (params) =>
       call(baseUrl, `/api/bot/service/owner/reports${query(params)}`, { auth: svc() }),
+    ownerWdSettings: (params) =>
+      call(baseUrl, `/api/bot/service/owner/wd-settings${query(params)}`, { auth: svc() }),
+    ownerUpdateWdSettings: (body) =>
+      call(baseUrl, '/api/bot/service/owner/wd-settings', { method: 'PUT', body, auth: svc() }),
     migrate: (body) =>
       call(baseUrl, '/api/bot/service/migrations/bot-pusat', { method: 'POST', body, auth: svc() }),
 

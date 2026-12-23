@@ -552,14 +552,32 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       }
       return
     }
+    // Owner pusat di sesi pusat: setting WD komisi (min/fee) lewat ICS.
     if (pusatSession && isSuper && parsed.cmd === 'wd') {
-      await safeSend(
-        client,
-        event.key.remoteJid,
-        'Pengaturan penarikan dan komisi sudah tersedia di web.',
-        undefined,
-        log
-      )
+      const ownIdentity = pusatIdentity ?? { kind: 'foreign' }
+      try {
+        await handlePusatCommandIcs({
+          client,
+          event,
+          args: parsed.args,
+          rawText: text,
+          log,
+          sessionId,
+          db,
+          icsDb: icsUserDb(),
+          icsApi: icsApiClient(),
+          identity: ownIdentity,
+          pusatIdentity: ownIdentity,
+          actorPhone,
+          pusatReply: (t) => pusatReplyText(ownIdentity, t),
+          cmd: parsed.cmd,
+          isSuper,
+          owners,
+        })
+      } catch (err) {
+        log.error({ err: err?.message || String(err), cmd: parsed.cmd }, 'pusat command failed')
+        await safeSend(client, event.key.remoteJid, `Command ${parsed.cmd} gagal diproses, coba lagi.`, undefined, log)
+      }
       return
     }
 

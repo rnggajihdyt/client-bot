@@ -153,6 +153,58 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer tok')
 })
 
+test('command ICS: TUKAR menampilkan fee/net dari respons, WD owner baca/tulis setting', async () => {
+  const calls = []
+  const fetchImpl = async (url, opts = {}) => {
+    calls.push({ url: String(url), opts })
+    const u = String(url)
+    if (u.endsWith('/api/bot/me'))
+      return jsonResponse(200, {
+        success: true,
+        data: { nama: 'Budi', kodereseller: 'RS00001', saldo: 10000, komisi: 20000 },
+      })
+    if (u.endsWith('/api/bot/profit/convert'))
+      return jsonResponse(200, {
+        success: true,
+        data: { amount: 10000, fee: 2500, net: 7500, saldo_after: 17500, komisi_after: 10000 },
+      })
+    if (u.includes('/api/bot/service/owner/wd-settings') && String(opts.method || 'GET').toUpperCase() === 'GET')
+      return jsonResponse(200, { success: true, data: { wd_min: 10000, wd_fee: 2500 } })
+    if (u.endsWith('/api/bot/service/owner/wd-settings'))
+      return jsonResponse(200, { success: true, data: { wd_min: 10000, wd_fee: 5000 } })
+    return jsonResponse(404, { success: false, code: 'NOT_FOUND', message: 'not found' })
+  }
+  const sent = []
+  const ctx = {
+    client: { message: { send: async (_jid, text) => sent.push(text) } },
+    event: { key: { remoteJid: '0812@s.whatsapp.net' } },
+    args: ['10000', '1234'],
+    cmd: 'tukar',
+    identity: { kind: 'user', userId: 1, user: { nama: 'Budi', kodereseller: 'RS00001' } },
+    icsDb: { getTokens: () => ({ access_token: 'tok' }), saveTokens: () => {} },
+    icsApi: createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl }),
+    isSuper: false,
+  }
+  await handlePusatCommandIcs(ctx)
+  assert.match(sent.at(-1), /Komisi ditukar: 10\.000/)
+  assert.match(sent.at(-1), /Biaya: 2\.500/)
+  assert.match(sent.at(-1), /Saldo masuk: 7\.500/)
+  const body = JSON.parse(calls.find((c) => c.url.endsWith('/api/bot/profit/convert')).opts.body)
+  assert.deepEqual(body, { refid: body.refid, amount: 10000, pin: '1234' })
+
+  await handlePusatCommandIcs({ ...ctx, cmd: 'wd', args: [], isSuper: true, actorPhone: '0812' })
+  assert.match(sent.at(-1), /wd_min: Rp10\.000/)
+  assert.match(sent.at(-1), /wd_fee: Rp2\.500/)
+
+  await handlePusatCommandIcs({ ...ctx, cmd: 'wd', args: ['FEE', '5000'], isSuper: true, actorPhone: '0812' })
+  assert.match(sent.at(-1), /Setting wd_fee diubah menjadi Rp5\.000/)
+  const put = calls.find((c) => c.url.endsWith('/owner/wd-settings') && String(c.opts.method) === 'PUT')
+  assert.deepEqual(JSON.parse(put.opts.body), { actor_phone: '0812', wd_fee: 5000 })
+
+  await handlePusatCommandIcs({ ...ctx, cmd: 'wd', args: [], isSuper: false })
+  assert.match(sent.at(-1), /Khusus owner/)
+})
+
 test('command ICS: kode RS diprioritaskan di SAL, DAFTAR, dan LDL', async () => {
   const db = openIcsDb(join(dir, 'codes.sqlite'))
   db.linkAccount({ userId: '100', phone: '0812', nama: 'Agen', kodeReseller: 'RS00001', referralCode: 'REF00001', email: 'a@b.c' })
