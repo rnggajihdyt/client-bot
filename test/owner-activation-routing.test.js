@@ -84,12 +84,17 @@ const say = (text) => {
   })
 }
 
-test('OWNERS yang sudah OAuth tapi belum aktivasi bot: command owner tetap jalan, command pengguna memicu OTP', async () => {
+test('OWNERS yang sudah OAuth tapi belum aktivasi bot: command owner tetap jalan, OTP hanya dikirim setelah AKTIVASI', async () => {
   await say('STATUS')
   assert.match(sent.at(-1).text, /\*Status Server\*/)
 
   calls.length = 0
   await say('SAL')
+  assert.ok(!calls.some((c) => c.url.endsWith('/api/bot/service/activations')))
+  assert.match(sent.map((s) => s.text).join('\n'), /Ketik AKTIVASI/)
+
+  calls.length = 0
+  await say('AKTIVASI')
   assert.ok(calls.some((c) => c.url.endsWith('/api/bot/service/activations')))
   assert.equal(calls.find((c) => c.url.endsWith('/api/bot/service/activations')).body.user_id, 1)
   const texts = sent.map((s) => s.text).join('\n')

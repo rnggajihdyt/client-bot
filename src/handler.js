@@ -207,9 +207,13 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     const args = parsed?.args ?? []
 
     try {
+      const activationCmd = cmd === 'aktivasi' && !args.length
       const state = getActivationState(localDb, uid)
       let sid = state?.sid || ''
-      if (!state?.challenge_id || !state.sid || (cmd === 'aktivasi' && !args.length)) {
+      if (!activationCmd && (!state?.challenge_id || !state.sid)) {
+        return reply('Akses bot sudah dicabut. Ketik AKTIVASI untuk aktivasi ulang.')
+      }
+      if (activationCmd || !state?.challenge_id || !state.sid) {
         const started = await startActivation({
           api,
           db: localDb,
