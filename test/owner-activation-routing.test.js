@@ -12,6 +12,7 @@ process.env.KATALOG_PATH = join(dir, 'katalog.sqlite')
 process.env.ICS_USERS_PATH = join(dir, 'ics_users.sqlite')
 process.env.ICS_API_BASE = 'https://ics.test'
 process.env.BOT_SERVICE_KEY = 'svc-key'
+process.env.BOT_PUBLIC_URL = 'https://bot.example.com'
 process.env.TOKEN_ENC_KEY = 'test-owner-activation-key'
 
 const calls = []
@@ -93,6 +94,8 @@ test('OWNERS yang sudah OAuth tapi belum aktivasi bot: command owner tetap jalan
   assert.equal(calls.find((c) => c.url.endsWith('/api/bot/service/activations')).body.user_id, 1)
   const texts = sent.map((s) => s.text).join('\n')
   assert.match(texts, /Kode OTP aktivasi bot Anda: 123456/)
-  assert.match(texts, /Balas OTP\.<kode>/)
+  assert.match(texts, /https:\/\/bot\.example\.com\/aktivasi\?sid=[a-f0-9]{64}/)
+  assert.doesNotMatch(texts, /OTP\.<kode>/)
+  assert.doesNotMatch(texts, /ICS/i)
   assert.doesNotMatch(texts, /Command failed/i)
 })

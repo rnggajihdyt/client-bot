@@ -27,7 +27,7 @@ import {
   tryPusatDirectOrderIcs,
   errorText as pusatErrorText,
 } from './icsuser/commands-ics.js'
-import { startActivation, verifyOtp, completeActivation, getActivationState } from './icsuser/activation.js'
+import { startActivation, getActivationState, activationUrl } from './icsuser/activation.js'
 import { wdSettings } from './icsuser/withdraw.js'
 import { ensureBotSchema } from './icsuser/ledger.js'
 import { teksLappusat } from './icsuser/report.js'
@@ -168,13 +168,10 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
   const prefixFor = () => getPrefix(sessionId, commandPrefix)
   const db = openDb(sessionPath(sessionId))
   const unknownReplied = new Map()
-  // Email/PIN sementara saat aktivasi (PIN tidak pernah ditulis ke DB/log).
-  const activationPending = new Map()
   let dbClosed = false
   const closeDb = () => {
     if (dbClosed) return
     dbClosed = true
-    activationPending.clear()
     h.stop()
     db.close()
   }
@@ -200,7 +197,9 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
     const jid = event.key.remoteJid
     const uid = String(identity.userId ?? '')
     const phone = identity.nohp || normalizeNohp(identity.user?.phone)
-    const reply = (message) => safeSend(client, jid, stripSupplierLabel(message), undefined, log)
+    const send = (message) => safeSend(client, jid, message, undefined, log)
+    const reply = (message) => send(stripSupplierLabel(message))
+    const replyLink = (body, url) => send(url ? `${stripSupplierLabel(body)}\n${url}` : stripSupplierLabel(body))
     const api = icsApiClient()
     const localDb = icsUserDb()
     const parsed = parsePpob(text)
@@ -209,7 +208,8 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
 
     try {
       const state = getActivationState(localDb, uid)
-      if (!state?.challenge_id || (cmd === 'aktivasi' && !args.length)) {
+      let sid = state?.sid || ''
+      if (!state?.challenge_id || !state.sid || (cmd === 'aktivasi' && !args.length)) {
         const started = await startActivation({
           api,
           db: localDb,
@@ -227,57 +227,24 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
             }
           },
         })
-        return reply(
-          started.sent
-            ? 'Kode OTP sudah dikirim ke WhatsApp terdaftar. Balas OTP.<kode>.'
-            : 'Aktivasi dimulai, tetapi OTP gagal dikirim. Coba AKTIVASI lagi.'
-        )
+        if (!started.sent) return reply('Aktivasi dimulai, tetapi OTP gagal dikirim. Coba AKTIVASI lagi.')
+        sid = started.sid
+        const url = activationUrl(sid)
+        return url
+          ? replyLink(
+              'Kode OTP aktivasi bot sudah dikirim ke WhatsApp Anda. Buka halaman aktivasi berikut untuk memasukkan OTP:',
+              url
+            )
+          : reply('Kode OTP aktivasi bot sudah dikirim ke WhatsApp Anda, tetapi halaman aktivasi belum tersedia. Hubungi admin.')
       }
-
-      if (cmd === 'otp' && args[0]) {
-        const verified = await verifyOtp({ api, db: localDb, userId: uid, otp: String(args[0]).trim() })
-        activationPending.set(uid, {})
-        if (verified.requires_email || verified.requires_pin) {
-          const steps = []
-          if (verified.requires_email) steps.push('EMAIL.<alamat>')
-          if (verified.requires_pin) steps.push('PINBARU.<4-6 digit>')
-          return reply(`OTP benar. Lengkapi aktivasi: ${steps.join(' lalu ')}.`)
-        }
-        const done = await completeActivation({ api, db: localDb, userId: uid })
-        if (done?.ok === false) return reply(pusatErrorText(done))
-        activationPending.delete(uid)
-        return reply('Aktivasi bot selesai. Silakan ulangi perintah Anda.')
-      }
-
-      const current = getActivationState(localDb, uid)
-      if (current?.stage !== 'profile') return reply('Balas OTP.<kode> untuk menyelesaikan verifikasi.')
-      const requiredEmail = Boolean(current.requires_email)
-      const requiredPin = Boolean(current.requires_pin)
-      const pending = activationPending.get(uid) ?? {}
-      if (cmd === 'email' && args.length) {
-        const email = String(args.join('.')).trim()
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply('Alamat email tidak valid.')
-        pending.email = email
-      } else if (cmd === 'pinbaru' && args.length === 1) {
-        if (!/^\d{4,6}$/.test(String(args[0]))) return reply('PIN harus 4-6 digit angka.')
-        pending.pin = String(args[0])
-      } else {
-        const steps = []
-        if (requiredEmail && !pending.email) steps.push('EMAIL.<alamat>')
-        if (requiredPin && !pending.pin) steps.push('PINBARU.<4-6 digit>')
-        return reply(`Lengkapi aktivasi: ${steps.join(' lalu ')}.`)
-      }
-      activationPending.set(uid, pending)
-      if ((requiredEmail && !pending.email) || (requiredPin && !pending.pin)) {
-        const steps = []
-        if (requiredEmail && !pending.email) steps.push('EMAIL.<alamat>')
-        if (requiredPin && !pending.pin) steps.push('PINBARU.<4-6 digit>')
-        return reply(`Data diterima. Lanjutkan: ${steps.join(' lalu ')}.`)
-      }
-      const done = await completeActivation({ api, db: localDb, userId: uid, email: pending.email, pin: pending.pin })
-      if (done?.ok === false) return reply(pusatErrorText(done))
-      activationPending.delete(uid)
-      return reply('Aktivasi bot selesai. Silakan ulangi perintah Anda.')
+      const url = activationUrl(sid)
+      if (!url) return reply('Halaman aktivasi belum tersedia. Hubungi admin.')
+      return replyLink(
+        state.stage === 'profile'
+          ? 'Lanjutkan aktivasi bot di halaman berikut:'
+          : 'Kode OTP sudah dikirim ke WhatsApp Anda. Buka halaman aktivasi berikut untuk memasukkan OTP:',
+        url
+      )
     } catch (err) {
       return reply(pusatErrorText(err))
     }

@@ -115,7 +115,7 @@ async function sendOtp(nohp, code) {
   }
 }
 
-function maskNohp(nohp) {
+export function maskNohp(nohp) {
   const d = normalizeNohp(nohp)
   if (d.length < 6) return d
   return `${d.slice(0, 4)}****${d.slice(-3)}`
@@ -186,7 +186,7 @@ export function checkPin(user, pin) {
   return Boolean(user?.pin_hash) && verifyPin(pin, user.pin_hash)
 }
 
-const PAGE_HEAD =
+export const PAGE_HEAD =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
   '<style>' +
   '*{box-sizing:border-box;margin:0;padding:0}' +
@@ -216,11 +216,11 @@ const PAGE_HEAD =
   '.ghost{background:#334155;margin-top:10px}' +
   '</style>'
 
-function escapeHtml(s) {
+export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 }
 
-const BRAND =
+export const BRAND =
   '<div class="brand"><span class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M9 14h.01M15 14h.01"/></svg></span><span>Bot Pusat<span class="sub">Hubungkan WhatsApp</span></span></div>'
 
 function startPage() {
@@ -235,7 +235,7 @@ function startPage() {
   )
 }
 
-function resultPage(title, body) {
+export function resultPage(title, body) {
   return PAGE_HEAD + `<div class="card ok"><h1>${title}</h1><p>${body}</p></div>`
 }
 
@@ -296,7 +296,7 @@ function pinPage(sid, { nohp, error = '' } = {}) {
   )
 }
 
-function sendHtml(res, status, html) {
+export function sendHtml(res, status, html) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }).end(html)
 }
 
@@ -316,7 +316,7 @@ function readBody(req) {
   })
 }
 
-async function parseForm(req) {
+export async function parseForm(req) {
   return new URLSearchParams(await readBody(req))
 }
 

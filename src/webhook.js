@@ -11,6 +11,7 @@ import { toJid, displayNohp } from './utils.js'
 import { getIcsDb } from './icsuser/db.js'
 import { getSession as getRegistrySession } from './registry.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
+import { handleActivationRequest } from './icsuser/activationWeb.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
@@ -468,10 +469,17 @@ export function startWebhookServer(logger) {
   const icsDb = getIcsDb(config.icsUsersPath)
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost')
-    // OAuth (kubu pengguna ICS) berbagi port/domain publik ini.
+    // OAuth dan halaman aktivasi bot berbagi port/domain publik ini.
     if (url.pathname.startsWith('/oauth/')) {
       handleOAuthRequest(icsDb, req, res, logger).catch((err) => {
         logger.warn({ err: err?.message }, 'oauth request error')
+        if (!res.headersSent) res.writeHead(500).end()
+      })
+      return
+    }
+    if (url.pathname.startsWith('/aktivasi')) {
+      handleActivationRequest(icsDb, req, res, logger).catch((err) => {
+        logger.warn({ err: err?.message }, 'activation request error')
         if (!res.headersSent) res.writeHead(500).end()
       })
       return

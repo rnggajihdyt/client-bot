@@ -71,10 +71,13 @@ CREATE TABLE IF NOT EXISTS bot_katalog_meta (
 -- user_id -> challenge_id + activation_token singkat untuk lanjut email/PIN.
 CREATE TABLE IF NOT EXISTS bot_activations (
   user_id TEXT PRIMARY KEY,
+  sid TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   challenge_id TEXT NOT NULL DEFAULT '',
   activation_token TEXT NOT NULL DEFAULT '',
   stage TEXT NOT NULL DEFAULT 'otp',
+  requires_email INTEGER NOT NULL DEFAULT 0,
+  requires_pin INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );

@@ -1,12 +1,16 @@
 // Alur aktivasi bot (kontrak 5.3-5.5, PRD 6.3): OTP -> email -> PIN -> token.
 // Bot hanya meneruskan ke endpoint service ICS; PIN dan token tidak disimpan
 // dalam bentuk polos. Token access/refresh disimpan terenkripsi di link DB.
+import { randomBytes } from 'node:crypto'
 import { encryptToken, decryptToken } from './tokenStore.js'
+
+const OTP_TTL_MS = 5 * 60 * 1000
 
 function ensureTable(db) {
   db.raw.exec(`
     CREATE TABLE IF NOT EXISTS bot_activations (
       user_id TEXT PRIMARY KEY,
+      sid TEXT NOT NULL DEFAULT '',
       phone TEXT NOT NULL DEFAULT '',
       challenge_id TEXT NOT NULL DEFAULT '',
       activation_token TEXT NOT NULL DEFAULT '',
@@ -18,15 +22,40 @@ function ensureTable(db) {
     );
   `)
   const have = new Set(db.raw.prepare(`PRAGMA table_info(bot_activations)`).all().map((r) => r.name))
+  if (!have.has('sid')) db.raw.exec(`ALTER TABLE bot_activations ADD COLUMN sid TEXT NOT NULL DEFAULT ''`)
   if (!have.has('requires_email')) db.raw.exec(`ALTER TABLE bot_activations ADD COLUMN requires_email INTEGER NOT NULL DEFAULT 0`)
   if (!have.has('requires_pin')) db.raw.exec(`ALTER TABLE bot_activations ADD COLUMN requires_pin INTEGER NOT NULL DEFAULT 0`)
 }
 
-export function getActivationState(db, userId) {
-  ensureTable(db)
-  const row = db.raw.prepare(`SELECT * FROM bot_activations WHERE user_id = ?`).get(String(userId))
+function decodeState(row) {
   if (!row) return null
   return { ...row, activation_token: decryptToken(row.activation_token || '') }
+}
+
+export function getActivationState(db, userId) {
+  ensureTable(db)
+  return decodeState(db.raw.prepare(`SELECT * FROM bot_activations WHERE user_id = ?`).get(String(userId)))
+}
+
+// Halaman aktivasi web memakai `sid` acak, bukan user_id/challenge_id, supaya
+// tautan tidak bisa menebak akun lain. State tetap per user agar aktivasi
+// ulang dari bot menimpa challenge lama.
+export function getActivationBySid(db, sid) {
+  ensureTable(db)
+  const value = String(sid ?? '')
+  if (!value) return null
+  return decodeState(db.raw.prepare(`SELECT * FROM bot_activations WHERE sid = ? LIMIT 1`).get(value))
+}
+
+export function isActivationExpired(state, now = Date.now()) {
+  const at = Date.parse(state?.expires_at ?? '')
+  return Number.isFinite(at) && at < now
+}
+
+// Tautan halaman aktivasi memakai domain publik bot yang sama dengan OAuth.
+export function activationUrl(sid, env = process.env) {
+  const base = (env.BOT_PUBLIC_URL || env.WEBHOOK_BASE_URL || '').replace(/\/+$/, '')
+  return base && sid ? `${base}/aktivasi?sid=${encodeURIComponent(sid)}` : ''
 }
 
 export function clearActivationState(db, userId) {
@@ -39,16 +68,18 @@ function saveActivationState(db, userId, data) {
   const now = new Date().toISOString()
   db.raw
     .prepare(
-      `INSERT INTO bot_activations (user_id, phone, challenge_id, activation_token, stage, requires_email,
+      `INSERT INTO bot_activations (user_id, sid, phone, challenge_id, activation_token, stage, requires_email,
          requires_pin, expires_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET phone = excluded.phone, challenge_id = excluded.challenge_id,
-         activation_token = excluded.activation_token, stage = excluded.stage,
-         requires_email = excluded.requires_email, requires_pin = excluded.requires_pin,
-         expires_at = excluded.expires_at, updated_at = excluded.updated_at`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET sid = excluded.sid, phone = excluded.phone,
+         challenge_id = excluded.challenge_id, activation_token = excluded.activation_token,
+         stage = excluded.stage, requires_email = excluded.requires_email,
+         requires_pin = excluded.requires_pin, expires_at = excluded.expires_at,
+         updated_at = excluded.updated_at`
     )
     .run(
       String(userId),
+      data.sid ?? '',
       data.phone ?? '',
       data.challenge_id ?? '',
       encryptToken(data.activation_token ?? ''),
@@ -64,14 +95,16 @@ function saveActivationState(db, userId, data) {
 export async function startActivation({ api, db, userId, phone, sendOtp }) {
   const res = await api.startActivation({ user_id: Number(userId), phone })
   const d = res?.data ?? {}
+  const sid = randomBytes(32).toString('hex')
   saveActivationState(db, userId, {
+    sid,
     phone,
     challenge_id: d.challenge_id,
     stage: 'otp',
-    expires_at: d.expires_at ?? '',
+    expires_at: d.expires_at || new Date(Date.now() + OTP_TTL_MS).toISOString(),
   })
   const sent = sendOtp ? await sendOtp(phone, d.otp) : false
-  return { ok: true, challenge_id: d.challenge_id, expires_at: d.expires_at, cooldown: d.resend_cooldown_seconds ?? 60, otp: d.otp, sent }
+  return { ok: true, sid, challenge_id: d.challenge_id, expires_at: d.expires_at, cooldown: d.resend_cooldown_seconds ?? 60, otp: d.otp, sent }
 }
 
 export async function verifyOtp({ api, db, userId, otp }) {
@@ -80,13 +113,14 @@ export async function verifyOtp({ api, db, userId, otp }) {
   const res = await api.verifyActivation(st.challenge_id, otp)
   const d = res?.data ?? {}
   saveActivationState(db, userId, {
+    sid: st.sid,
     phone: st.phone,
     challenge_id: st.challenge_id,
     activation_token: d.activation_token,
     stage: 'profile',
     requires_email: d.requires_email,
     requires_pin: d.requires_pin,
-    expires_at: st.expires_at,
+    expires_at: new Date(Date.now() + (Number(d.expires_in) || 600) * 1000).toISOString(),
   })
   return {
     ok: true,
