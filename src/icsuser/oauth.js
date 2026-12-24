@@ -1,7 +1,8 @@
-import { hashPin, verifyPin } from '../auth.js'
+import { verifyPin } from '../auth.js'
 import { normalizeNohp, toJid } from '../utils.js'
-import { encryptToken, decryptToken } from './tokenStore.js'
 import { config } from '../config.js'
+import { icsApiFromEnv } from './api.js'
+import { activationUrl, startActivation } from './activation.js'
 
 // OAuth authorization-code sederhana vs ICS (tanpa PKCE/refresh, #13 no.1).
 // Bot TIDAK memanggil /sso/authorize sendiri (butuh JWT login dashboard); ia
@@ -9,9 +10,9 @@ import { config } from '../config.js'
 // meneruskan `state` ini lewat query redirect_uri karena ICS tidak menyimpan
 // state (PRD v13, US-002).
 //
-// Alur OTP: PIN tidak lagi diminta sebelum redirect. Setelah ICS callback bot
-// baru tahu nomor akun, lalu mengirim OTP ke nomor itu (via sesi WA pusat) untuk
-// memastikan nomor aktif WhatsApp. OTP diverifikasi → baru PIN diminta.
+// OAuth hanya memastikan identitas akun ICS. Setelah callback, bot langsung
+// memulai aktivasi pusat dan mengalihkan user ke halaman /aktivasi; OTP
+// WhatsApp dan email/PIN diproses di halaman itu, bukan di /oauth.
 
 function icsSsoBase(env = process.env) {
   return (env.ICS_SSO_BASE || env.ICS_BASE_URL || 'https://api.ics-store.my.id').replace(/\/+$/, '')
@@ -24,19 +25,12 @@ export function oauthEnv(env = process.env) {
   return {
     ssoVerify: `${apiBase}/sso/verify`,
     ssoPage: `${webBase}/sso`,
-    changePhone: `${apiBase}/bot/change-phone`,
     callbackPath: '/oauth/callback',
     startPath: '/oauth/start',
     callbackUrl: publicBase ? `${publicBase}/oauth/callback` : '',
     clientSecret: env.SSO_CLIENT_SECRET_BOT || '',
   }
 }
-
-const PIN_RE = /^\d{4,6}$/
-const OTP_RE = /^\d{6}$/
-const OTP_TTL_MS = 5 * 60 * 1000
-const RESEND_COOLDOWN_MS = 60 * 1000
-const OTP_MAX_TRY = 5
 
 // Siapkan `state` sekali pakai (TTL 10 menit) lalu URL halaman /sso ICS.
 export function buildStartUrl(db, { redirectBack } = {}) {
@@ -74,33 +68,7 @@ async function exchangeCode(code, clientSecret) {
   return json.data
 }
 
-// Ganti nomor akun ICS (dipanggil hanya bila nomor berubah). Token = JWT uplink.
-async function changeIcsPhone(tokenRef, nohp) {
-  const token = decryptToken(tokenRef)
-  if (!token) return { ok: false, error: 'token tidak tersedia' }
-  try {
-    const res = await fetch(oauthEnv().changePhone, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ phone: nohp }),
-      signal: AbortSignal.timeout(20_000),
-    })
-    const json = await res.json().catch(() => null)
-    if (!res.ok || json?.success === false) {
-      return { ok: false, error: json?.message ?? `HTTP ${res.status}` }
-    }
-    return { ok: true }
-  } catch (err) {
-    return { ok: false, error: err?.message ?? 'gagal menghubungi ICS' }
-  }
-}
-
-function genOtp() {
-  return String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')
-}
-
-// Kirim OTP lewat sesi WA pusat (bootstrap owner). Gagal kirim bukan error fatal;
-// user tetap bisa minta ulang / ganti nomor.
+// Kirim OTP lewat sesi WA pusat (bootstrap owner).
 async function sendOtp(nohp, code) {
   const client = globalThis.__waRuntime?.clients?.get?.(config.sessionId)
   if (!client) return false
@@ -122,7 +90,7 @@ export function maskNohp(nohp) {
 }
 
 // GET /oauth/callback?code=...&state=...
-// Tukar code, lalu buka sesi OTP. Akun BELUM dibuat; baru setelah OTP + PIN.
+// Tukar code, lalu langsung mulai aktivasi bot pusat (OTP WA dikirim sekali).
 export async function handleCallback(db, { code, state, clientSecret }) {
   if (!code || !state) return { ok: false, status: 400, error: 'code/state wajib ada' }
   const st = db.consumeState(state)
@@ -141,46 +109,26 @@ export async function handleCallback(db, { code, state, clientSecret }) {
     return { ok: false, status: 502, error: 'ICS SSO: data identitas tidak lengkap' }
   }
 
-  // Kode verify lama tidak mengirim kodereseller; fallback baca JWT (payload
-  // tidak perlu diverifikasi — token datang langsung dari ICS via HTTPS).
-  const kodeReseller =
-    data?.kodereseller ||
-    (() => {
-      try {
-        return JSON.parse(Buffer.from(String(data?.wl_integration_token ?? '').split('.')[1], 'base64url')).kodereseller ?? ''
-      } catch {
-        return ''
-      }
-    })()
-
-  const tokenRef = encryptToken(data?.wl_integration_token || '')
-  if (!tokenRef) return { ok: false, status: 502, error: 'ICS SSO: token tidak diterima' }
-
-  // Nomor sudah terikat akun lain → tolak, jangan timpa (US-002).
-  const existing = db.findByNohp(nohp)
-  if (existing && String(existing.ics_user_id) !== String(icsUserId)) {
-    return { ok: false, status: 409, error: 'nomor sudah terikat akun lain' }
+  try {
+    const started = await startActivation({
+      api: icsApiFromEnv(),
+      db,
+      userId: icsUserId,
+      phone: nohp,
+      sendOtp: (to, otp) => sendOtp(to, otp),
+    })
+    return {
+      ok: true,
+      userId: icsUserId,
+      sid: started.sid,
+      nohp,
+      sent: started.sent,
+      url: activationUrl(started.sid),
+    }
+  } catch (err) {
+    return { ok: false, status: err?.status || 502, error: err?.message || 'Gagal memulai aktivasi bot' }
   }
-
-  const sid = db.createOtpSession({
-    icsUserId,
-    nohp,
-    nama: data?.name || '',
-    kodeReseller,
-    tokenRef,
-  })
-  const code6 = genOtp()
-  db.setSessionOtp(sid, hashPin(code6), new Date(Date.now() + OTP_TTL_MS).toISOString())
-  const sent = await sendOtp(nohp, code6)
-  return { ok: true, sid, nohp, kodeReseller, tokenRef, sent }
 }
-
-function cooldownSec(sess, now = Date.now()) {
-  const sentAt = Date.parse(sess.otp_until) - OTP_TTL_MS
-  if (!Number.isFinite(sentAt)) return 0
-  return Math.max(0, Math.ceil((sentAt + RESEND_COOLDOWN_MS - now) / 1000))
-}
-
 // Dipakai command TUKAR/TNO/HNO.
 export function checkPin(user, pin) {
   return Boolean(user?.pin_hash) && verifyPin(pin, user.pin_hash)
@@ -228,7 +176,7 @@ function startPage() {
     PAGE_HEAD +
     '<div class="card">' +
     BRAND +
-    '<p>Hubungkan akun ICS Anda ke Bot Pusat. Anda akan diarahkan ke dashboard ICS untuk login, lalu memverifikasi nomor WhatsApp.</p>' +
+    '<p>Hubungkan akun ICS Anda ke Bot Pusat. Setelah login dashboard ICS, Anda akan diarahkan ke halaman aktivasi OTP WhatsApp.</p>' +
     '<form method="post" action="/oauth/start"><button type="submit">Mulai Hubungkan</button></form>' +
     '<div class="note">Butuh akun ICS aktif.</div>' +
     '</div>'
@@ -237,63 +185,6 @@ function startPage() {
 
 export function resultPage(title, body) {
   return PAGE_HEAD + `<div class="card ok"><h1>${title}</h1><p>${body}</p></div>`
-}
-
-function otpPage(sid, { nohp, error = '', cooldown = 0 } = {}) {
-  return (
-    PAGE_HEAD +
-    '<div class="card">' +
-    BRAND +
-    (error ? `<div class="err">${escapeHtml(error)}</div>` : '') +
-    `<p>Kode OTP dikirim ke WhatsApp <b>${escapeHtml(maskNohp(nohp))}</b>. Masukkan 6 digit.</p>` +
-    '<form method="post" action="/oauth/otp">' +
-    `<input type="hidden" name="sid" value="${escapeHtml(sid)}">` +
-    '<label for="otp">Kode OTP</label>' +
-    '<input id="otp" name="otp" inputmode="numeric" pattern="\\d{6}" maxlength="6" placeholder="6 digit" required autofocus>' +
-    '<button type="submit">Verifikasi</button>' +
-    '</form>' +
-    `<p class="muted" id="resend-note">Otp tidak masuk? <a href="#" id="resend-link">coba lagi dalam <span id="cd">${cooldown}</span></a></p>` +
-    `<form method="post" action="/oauth/otp/resend" id="resend-form" style="display:none"><input type="hidden" name="sid" value="${escapeHtml(sid)}"></form>` +
-    '<p class="muted"><a href="#" id="nomor-link">nomor tidak aktif?</a></p>' +
-    '<div class="modal" id="modal"><div class="box">' +
-    '<h2>Ganti nomor</h2><p>Masukkan nomor WhatsApp yang aktif. Kami kirim OTP ke nomor baru untuk verifikasi.</p>' +
-    '<form method="post" action="/oauth/number">' +
-    `<input type="hidden" name="sid" value="${escapeHtml(sid)}">` +
-    '<label for="newnohp">Nomor WhatsApp baru</label>' +
-    '<input id="newnohp" name="nohp" type="tel" inputmode="numeric" placeholder="08xxxxxxxxxx" required autofocus>' +
-    '<button type="submit">Kirim OTP</button>' +
-    '<button type="button" class="ghost" id="modal-cancel">Batal</button>' +
-    '</form></div></div>' +
-    '<script>' +
-    '(function(){' +
-    'var n=' + JSON.stringify(cooldown) + ';' +
-    'var cd=document.getElementById("cd");' +
-    'var form=document.getElementById("resend-form");' +
-    'function tick(){if(n>0){cd.textContent=n;n--;setTimeout(tick,1000);}else{document.getElementById("resend-note").innerHTML=\'Otp tidak masuk? \';var a=document.createElement("a");a.href="#";a.textContent="kirim ulang";a.onclick=function(e){e.preventDefault();form.submit();};document.getElementById("resend-note").appendChild(a);}}' +
-    'tick();' +
-    'document.getElementById("nomor-link").addEventListener("click",function(e){e.preventDefault();document.getElementById("modal").style.display="grid";});' +
-    'document.getElementById("modal-cancel").addEventListener("click",function(e){e.preventDefault();document.getElementById("modal").style.display="none";});' +
-    '})();' +
-    '</script>' +
-    '</div>'
-  )
-}
-
-function pinPage(sid, { nohp, error = '' } = {}) {
-  return (
-    PAGE_HEAD +
-    '<div class="card">' +
-    BRAND +
-    (error ? `<div class="err">${escapeHtml(error)}</div>` : '') +
-    `<p>Nomor <b>${escapeHtml(maskNohp(nohp))}</b> terverifikasi. Buat PIN 4-6 digit untuk keamanan akun anda.</p>` +
-    '<form method="post" action="/oauth/pin">' +
-    `<input type="hidden" name="sid" value="${escapeHtml(sid)}">` +
-    '<label for="pin">PIN 4–6 digit</label>' +
-    '<input id="pin" name="pin" type="password" inputmode="numeric" pattern="\\d{4,6}" minlength="4" maxlength="6" placeholder="4-6 digit" required autofocus>' +
-    '<button type="submit">Aktifkan</button>' +
-    '</form>' +
-    '</div>'
-  )
 }
 
 export function sendHtml(res, status, html) {
@@ -321,15 +212,12 @@ export async function parseForm(req) {
 }
 
 // Router OAuth pada server webhook yang sudah ada (port & domain publik sama).
+// OAuth hanya memverifikasi identitas via SSO; OTP + email/PIN sepenuhnya
+// ditangani halaman aktivasi bot (/aktivasi) supaya hanya ada satu OTP.
 export async function handleOAuthRequest(db, req, res, logger) {
   const url = new URL(req.url, 'http://localhost')
   const cfg = oauthEnv()
-  const otpPath = '/oauth/otp'
-  const resendPath = '/oauth/otp/resend'
-  const numberPath = '/oauth/number'
-  const pinPath = '/oauth/pin'
 
-  // ---- Mulai ----
   if (url.pathname === cfg.startPath) {
     if (req.method === 'GET') return sendHtml(res, 200, startPage()), true
     if (req.method === 'POST') {
@@ -341,7 +229,6 @@ export async function handleOAuthRequest(db, req, res, logger) {
     return true
   }
 
-  // ---- Callback ICS → kirim OTP ----
   if (url.pathname === cfg.callbackPath && req.method === 'GET') {
     if (!cfg.clientSecret) {
       return sendHtml(res, 500, resultPage('Gagal', 'SSO client secret belum diatur')), true
@@ -360,131 +247,23 @@ export async function handleOAuthRequest(db, req, res, logger) {
       logger?.warn?.({ status: out.status, error: out.error }, 'OAuth callback ditolak')
       return sendHtml(res, out.status, resultPage('OAuth ditolak', escapeHtml(out.error))), true
     }
-    logger?.info?.({ icsUserId: out.sid ? 'pending' : '' }, 'OAuth callback: OTP dikirim')
-    if (!out.sent) logger?.warn?.({ nohp: maskNohp(out.nohp) }, 'OTP gagal terkirim (nomor/klien?)')
-    const err = out.sent ? '' : 'Bot pusat sedang offline (sesi WhatsApp tidak terhubung), OTP tidak terkirim. Coba lagi saat bot aktif, atau ganti nomor.'
-    return sendHtml(res, 200, otpPage(out.sid, { nohp: out.nohp, cooldown: 60, error: err })), true
+    if (!out.url) {
+      return sendHtml(res, 500, resultPage('Gagal', 'BOT_PUBLIC_URL belum diatur')), true
+    }
+    if (!out.sent) {
+      logger?.warn?.({ nohp: maskNohp(out.nohp) }, 'OTP aktivasi gagal terkirim')
+      return sendHtml(
+        res,
+        502,
+        resultPage('OTP gagal dikirim', 'Bot pusat sedang offline. Coba lagi saat bot aktif.')
+      ), true
+    }
+    logger?.info?.({ icsUserId: out.userId }, 'OAuth selesai, lanjut aktivasi bot')
+    return redirect(res, out.url), true
   }
 
-  // ---- Halaman OTP ----
-  if (url.pathname === otpPath && req.method === 'GET') {
-    const sess = db.getSession(url.searchParams.get('sid'))
-    if (!sess) return sendHtml(res, 400, resultPage('Sesi berakhir', 'Silakan ulangi proses hubungkan.')), true
-    if (sess.step === 'pin') return redirect(res, `${pinPath}?sid=${encodeURIComponent(sess.state)}`), true
-    return sendHtml(res, 200, otpPage(sess.state, { nohp: sess.nohp, cooldown: cooldownSec(sess) })), true
+  if (url.pathname.startsWith('/oauth/')) {
+    return sendHtml(res, 410, resultPage('Halaman tidak tersedia', 'Silakan mulai dari <a href="/oauth/start">halaman hubungkan</a>.')), true
   }
-
-  // ---- Verifikasi OTP ----
-  if (url.pathname === otpPath && req.method === 'POST') {
-    const form = await parseForm(req).catch(() => null)
-    if (!form) { res.writeHead(400).end(); return true }
-    const sid = form.get('sid') ?? ''
-    const otp = String(form.get('otp') ?? '').trim()
-    const sess = db.getSession(sid)
-    if (!sess) return sendHtml(res, 400, resultPage('Sesi berakhir', 'Silakan ulangi proses hubungkan.')), true
-    if (sess.step !== 'otp') return redirect(res, `${pinPath}?sid=${encodeURIComponent(sid)}`), true
-    const fail = () => sendHtml(res, 200, otpPage(sid, { nohp: sess.nohp, error: 'Kode OTP salah atau kedaluwarsa.', cooldown: cooldownSec(sess) }))
-    if (!OTP_RE.test(otp)) return fail(), true
-    if (sess.otp_try >= OTP_MAX_TRY) {
-      return sendHtml(res, 200, otpPage(sid, { nohp: sess.nohp, error: 'Terlalu banyak percobaan. Minta kode baru.', cooldown: cooldownSec(sess) })), true
-    }
-    const notExpired = Date.parse(sess.otp_until) > Date.now()
-    if (!notExpired || !sess.otp_hash || !verifyPin(otp, sess.otp_hash)) {
-      db.incOtpTry(sid)
-      return fail(), true
-    }
-    db.setSessionStep(sid, 'pin')
-    return sendHtml(res, 200, pinPage(sid, { nohp: sess.nohp })), true
-  }
-
-  // ---- Kirim ulang OTP ----
-  if (url.pathname === resendPath && req.method === 'POST') {
-    const form = await parseForm(req).catch(() => null)
-    if (!form) { res.writeHead(400).end(); return true }
-    const sid = form.get('sid') ?? ''
-    const sess = db.getSession(sid)
-    if (!sess) return sendHtml(res, 400, resultPage('Sesi berakhir', 'Silakan ulangi proses hubungkan.')), true
-    const wait = cooldownSec(sess)
-    if (wait > 0) {
-      return sendHtml(res, 200, otpPage(sid, { nohp: sess.nohp, error: `Tunggu ${wait} detik sebelum kirim ulang.`, cooldown: wait })), true
-    }
-    const code6 = genOtp()
-    db.setSessionOtp(sid, hashPin(code6), new Date(Date.now() + OTP_TTL_MS).toISOString())
-    db.setSessionStep(sid, 'otp')
-    const sent = await sendOtp(sess.nohp, code6)
-    return sendHtml(res, 200, otpPage(sid, { nohp: sess.nohp, error: sent ? '' : 'OTP gagal dikirim. Coba lagi atau ganti nomor.', cooldown: 60 })), true
-  }
-
-  // ---- Ganti nomor (kirim OTP ke nomor baru) ----
-  if (url.pathname === numberPath && req.method === 'POST') {
-    const form = await parseForm(req).catch(() => null)
-    if (!form) { res.writeHead(400).end(); return true }
-    const sid = form.get('sid') ?? ''
-    const sess = db.getSession(sid)
-    if (!sess) return sendHtml(res, 400, resultPage('Sesi berakhir', 'Silakan ulangi proses hubungkan.')), true
-    const newNohp = normalizeNohp(form.get('nohp'))
-    if (!newNohp) {
-      return sendHtml(res, 200, otpPage(sid, { nohp: sess.nohp, error: 'Nomor tidak valid.', cooldown: cooldownSec(sess) })), true
-    }
-    const holder = db.findByNohp(newNohp)
-    if (holder && String(holder.ics_user_id) !== String(sess.ics_user_id)) {
-      return sendHtml(res, 200, otpPage(sid, { nohp: sess.nohp, error: 'Nomor sudah terikat akun lain.', cooldown: cooldownSec(sess) })), true
-    }
-    const code6 = genOtp()
-    db.setSessionNumber(sid, newNohp)
-    db.setSessionOtp(sid, hashPin(code6), new Date(Date.now() + OTP_TTL_MS).toISOString())
-    db.setSessionStep(sid, 'otp')
-    const sent = await sendOtp(newNohp, code6)
-    return sendHtml(res, 200, otpPage(sid, { nohp: newNohp, error: sent ? '' : 'OTP gagal dikirim ke nomor baru.', cooldown: 60 })), true
-  }
-
-  // ---- Halaman PIN ----
-  if (url.pathname === pinPath && req.method === 'GET') {
-    const sess = db.getSession(url.searchParams.get('sid'))
-    if (!sess) return sendHtml(res, 400, resultPage('Sesi berakhir', 'Silakan ulangi proses hubungkan.')), true
-    if (sess.step !== 'pin') return redirect(res, `${otpPath}?sid=${encodeURIComponent(sess.state)}`), true
-    return sendHtml(res, 200, pinPage(sess.state, { nohp: sess.nohp })), true
-  }
-
-  // ---- Finalisasi PIN ----
-  if (url.pathname === pinPath && req.method === 'POST') {
-    const form = await parseForm(req).catch(() => null)
-    if (!form) { res.writeHead(400).end(); return true }
-    const sid = form.get('sid') ?? ''
-    const pin = String(form.get('pin') ?? '')
-    const sess = db.getSession(sid)
-    if (!sess) return sendHtml(res, 400, resultPage('Sesi berakhir', 'Silakan ulangi proses hubungkan.')), true
-    if (sess.step !== 'pin') return redirect(res, `${otpPath}?sid=${encodeURIComponent(sid)}`), true
-    if (!PIN_RE.test(pin)) {
-      return sendHtml(res, 200, pinPage(sid, { nohp: sess.nohp, error: 'PIN harus 4–6 digit angka.' })), true
-    }
-
-    // Nomor berubah → selaraskan dulu ke akun ICS. Gagal = jangan lanjut (biar
-    // bot tidak menyimpan nomor yang tak ada di akun ICS).
-    const changed = normalizeNohp(sess.nohp) !== normalizeNohp(sess.ics_nohp)
-    if (changed) {
-      const r = await changeIcsPhone(sess.token_ref || '', sess.nohp)
-      if (!r.ok) {
-        logger?.warn?.({ error: r.error }, 'ganti nomor ICS gagal')
-        return sendHtml(res, 200, pinPage(sid, { nohp: sess.nohp, error: `Gagal menyimpan nomor ke ICS: ${r.error}` })), true
-      }
-    }
-
-    const upsert = db.upsertUser({
-      icsUserId: sess.ics_user_id,
-      nama: sess.nama || '',
-      kodeReseller: sess.kode_reseller || '',
-      nohp: sess.nohp,
-      pinHash: hashPin(pin),
-      tokenRef: sess.token_ref || '',
-    })
-    if (!upsert.ok) {
-      return sendHtml(res, 200, pinPage(sid, { nohp: sess.nohp, error: upsert.error })), true
-    }
-    db.deleteSession(sid)
-    logger?.info?.({ icsUserId: sess.ics_user_id }, 'OAuth selesai (OTP + PIN)')
-    return sendHtml(res, 200, resultPage('WhatsApp terhubung', 'Berhasil. Silakan kembali ke WhatsApp dan ketik <b>FORMAT</b>.')), true
-  }
-
   return false
 }

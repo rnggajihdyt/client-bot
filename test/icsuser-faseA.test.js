@@ -127,33 +127,41 @@ test('oauth: nomor owner (OWNERS) boleh diikat sebagai uplink', async () => {
   const db = openIcsDb(DB)
   // Stub exchangeCode's fetch: verify mengembalikan identitas nomor owner.
   const origFetch = globalThis.fetch
-  globalThis.fetch = async () => ({
+  globalThis.fetch = async (url) => ({
     ok: true,
     status: 200,
     text: async () =>
       JSON.stringify({
         success: true,
-        data: {
-          ics_user_id: 999,
-          name: 'Owner ICS',
-          kodereseller: 'OWNER01',
-          phone: '6285642927473',
-          wl_integration_token: 'header.' + Buffer.from(JSON.stringify({ kodereseller: 'OWNER01' })).toString('base64url') + '.sig',
-        },
+        data: String(url).endsWith('/activations')
+          ? { user_id: 999, challenge_id: 'ch-owner', otp: '123456', expires_at: '2026-12-24T10:00:00+07:00' }
+          : {
+              ics_user_id: 999,
+              name: 'Owner ICS',
+              kodereseller: 'OWNER01',
+              phone: '6285642927473',
+              wl_integration_token:
+                'header.' + Buffer.from(JSON.stringify({ kodereseller: 'OWNER01' })).toString('base64url') + '.sig',
+            },
       }),
   })
   const prevOwners = process.env.OWNERS
+  const prevKey = process.env.BOT_SERVICE_KEY
   process.env.OWNERS = '6285642927473'
+  process.env.BOT_SERVICE_KEY = 'svc'
   try {
     const state = db.createState()
     const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
     assert.equal(out.ok, true)
     assert.ok(out.sid)
+    assert.equal(out.userId, 999)
     assert.equal(out.nohp, '085642927473')
   } finally {
     globalThis.fetch = origFetch
     if (prevOwners === undefined) delete process.env.OWNERS
     else process.env.OWNERS = prevOwners
+    if (prevKey === undefined) delete process.env.BOT_SERVICE_KEY
+    else process.env.BOT_SERVICE_KEY = prevKey
     db.close()
   }
 })
@@ -161,23 +169,28 @@ test('oauth: nomor owner (OWNERS) boleh diikat sebagai uplink', async () => {
 test('oauth: nomor non-owner tetap boleh diikat', async () => {
   const db = openIcsDb(DB)
   const origFetch = globalThis.fetch
-  globalThis.fetch = async () => ({
+  globalThis.fetch = async (url) => ({
     ok: true,
     status: 200,
     text: async () =>
       JSON.stringify({
         success: true,
-        data: {
-          ics_user_id: 777,
-          name: 'Uplink',
-          kodereseller: 'RS777',
-          phone: '628111222333',
-          wl_integration_token: 'header.' + Buffer.from(JSON.stringify({ kodereseller: 'RS777' })).toString('base64url') + '.sig',
-        },
+        data: String(url).endsWith('/activations')
+          ? { user_id: 777, challenge_id: 'ch-uplink', otp: '654321', expires_at: '2026-12-24T10:00:00+07:00' }
+          : {
+              ics_user_id: 777,
+              name: 'Uplink',
+              kodereseller: 'RS777',
+              phone: '628111222333',
+              wl_integration_token:
+                'header.' + Buffer.from(JSON.stringify({ kodereseller: 'RS777' })).toString('base64url') + '.sig',
+            },
       }),
   })
   const prevOwners = process.env.OWNERS
+  const prevKey = process.env.BOT_SERVICE_KEY
   process.env.OWNERS = '6285642927473'
+  process.env.BOT_SERVICE_KEY = 'svc'
   try {
     const state = db.createState()
     const out = await handleCallback(db, { code: 'c', state, clientSecret: 's' })
@@ -189,6 +202,8 @@ test('oauth: nomor non-owner tetap boleh diikat', async () => {
     globalThis.fetch = origFetch
     if (prevOwners === undefined) delete process.env.OWNERS
     else process.env.OWNERS = prevOwners
+    if (prevKey === undefined) delete process.env.BOT_SERVICE_KEY
+    else process.env.BOT_SERVICE_KEY = prevKey
     db.close()
   }
 })
