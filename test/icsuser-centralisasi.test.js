@@ -325,6 +325,8 @@ test('command ICS: kode RS diprioritaskan di SAL, DAFTAR, dan LDL', async () => 
     }
     return jsonResponse(404, { success: false, code: 'NOT_FOUND', message: 'not found' })
   }
+  const prevPublic = process.env.BOT_PUBLIC_URL
+  process.env.BOT_PUBLIC_URL = 'https://bot.example.com'
   const sent = []
   const ctx = {
     client: { message: { send: async (_jid, text) => sent.push(text) } },
@@ -345,6 +347,7 @@ test('command ICS: kode RS diprioritaskan di SAL, DAFTAR, dan LDL', async () => 
   assert.match(daftar, /Mitra baru: Budi \(RS00010\) 08123456789/)
   assert.match(daftar, /induk RS00001/)
   assert.match(daftar, /Kode Agen anda adalah RS00010/)
+  assert.match(daftar, /https:\/\/bot\.example\.com\/aktivasi\?sid=[a-f0-9]{64}/)
   assert.doesNotMatch(daftar, /ZZZZZZZZ/)
 
   const ldlSent = []
@@ -356,6 +359,8 @@ test('command ICS: kode RS diprioritaskan di SAL, DAFTAR, dan LDL', async () => 
   })
   assert.match(ldlSent.at(-1), /- RS00010 - Budi/)
   assert.doesNotMatch(ldlSent.at(-1), /ZZZZZZZZ/)
+  if (prevPublic === undefined) delete process.env.BOT_PUBLIC_URL
+  else process.env.BOT_PUBLIC_URL = prevPublic
   db.close()
 })
 

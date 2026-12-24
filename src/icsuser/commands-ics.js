@@ -8,7 +8,7 @@ import { parseTanggalWib, lastHoursRange, parseRange } from '../report.js'
 import { formatText } from '../menus.js'
 import { formatOrderStatus, cleanSupplierReason } from '../orders.js'
 import { icsApiFromEnv, createUserSession, IcsApiError } from './api.js'
-import { startActivation } from './activation.js'
+import { startActivation, activationUrl } from './activation.js'
 
 const PIN_SALAH = 'PIN salah'
 const NOT_DOWNLINE = 'Bukan downline langsung Anda'
@@ -313,7 +313,10 @@ async function createDownline(ctx, withMarkup) {
         phone,
         sendOtp: (p, otp) => sendOtpTo(ctx.client, p, otp),
       })
-      otpInfo = a.sent ? '\nKode OTP aktivasi sudah dikirim ke WhatsApp Anda.' : '\nMinta owner mengirim ulang OTP aktivasi.'
+      const url = a.sent ? activationUrl(a.sid) : ''
+      otpInfo = a.sent
+        ? `\nKode OTP aktivasi sudah dikirim ke WhatsApp Anda.${url ? `\nBuka halaman aktivasi berikut untuk memasukkan OTP dan email:\n${url}` : ''}`
+        : '\nMinta owner mengirim ulang OTP aktivasi.'
     } catch (err) {
       ctx.log?.warn?.({ err: err?.message }, 'start activation failed')
     }
