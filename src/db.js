@@ -1002,11 +1002,21 @@ export function openDb(path) {
   }
 
   db.transaksiStats = (agenId) => {
-    const today = new Date().toISOString().slice(0, 10)
-    const proses = raw.prepare(`SELECT COUNT(*) AS c FROM transaksi WHERE agen_id = ? AND status = 'proses'`).get(agenId).c
+    // Batas hari pakai WIB; created_at tersimpan ISO UTC.
+    const wib = new Date(Date.now() + 7 * 60 * 60 * 1000)
+    const start = new Date(
+      Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate()) - 7 * 60 * 60 * 1000
+    ).toISOString()
+    const end = new Date(Date.parse(start) + 24 * 60 * 60 * 1000).toISOString()
+    const proses = raw
+      .prepare(`SELECT COALESCE(SUM(harga_efektif), 0) AS s FROM transaksi WHERE agen_id = ? AND status = 'proses'`)
+      .get(agenId).s
     const hariIni = raw
-      .prepare(`SELECT COALESCE(SUM(harga_efektif), 0) AS s FROM transaksi WHERE agen_id = ? AND created_at >= ? AND status IN ('sukses','proses')`)
-      .get(agenId, today).s
+      .prepare(
+        `SELECT COALESCE(SUM(harga_efektif), 0) AS s FROM transaksi
+          WHERE agen_id = ? AND created_at >= ? AND created_at < ? AND status IN ('sukses','proses')`
+      )
+      .get(agenId, start, end).s
     return { proses, hariIni }
   }
 

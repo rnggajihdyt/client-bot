@@ -190,9 +190,9 @@ test('nomor asing chat pribadi dibalas ditolak, pesan grup (@g.us) diabaikan dia
 
 test('SAL format (admin tanpa komisi/TUKAR)', async () => {
   const r = await say('628111', 'SAL')
-  assert.match(r, /^Yth\. Kak Admin\nID Anda ADM001\n/)
-  assert.match(r, /Saldo: 0 Limit: 0/)
-  assert.doesNotMatch(r, /Laporan web|report/i)
+  assert.match(r, /^Hai kak Admin\nID Anda ADM001\n/)
+  assert.match(r, /Saldo anda 0\n/)
+  assert.doesNotMatch(r, /Limit|Laporan web|report/i)
   assert.match(r, /Ketik LAP utk lihat laporan profit/)
   assert.match(await say('628111', 'TUKAR'), /Akun admin tidak berhak menukar komisi\./)
 })
@@ -244,7 +244,7 @@ test('info uplink/mitra tanpa section admin', async () => {
   assert.doesNotMatch(await say('628222', 'format'), /KHUSUS ADMIN|FORMAT9|FORMAT10/)
 
   // INFO sudah tidak ada: dibalas saran format
-  assert.match(await say('628222', 'info'), /^Format tdk dikenal\./)
+  assert.match(await say('628222', 'info'), /^"info", Format tdk dikenal\./)
 })
 
 test('CH untuk downline: modal + markup', async () => {
@@ -332,7 +332,7 @@ test('PIN salah ditolak', async () => {
 test('nonaktif: SAL & info boleh dengan keterangan, sisanya diblokir', async () => {
   await say('628111', 'NA.RS0001.1234') // naikkan: A nonaktif
   const sal = await say('628222', 'SAL')
-  assert.match(sal, /^Yth\. Kak Ani\nID Anda RS0001\n/)
+  assert.match(sal, /^Hai kak Ani\nID Anda RS0001\n/)
   assert.match(sal, /Akun Anda sedang DINONAKTIFKAN/)
   assert.match(await say('628222', 'format'), /^Transaksi: <produk>\.<nomor>\.<pin>/)
   assert.match(await say('628222', 'format4'), /Lap Trx Terakhir: LAP/)
@@ -444,7 +444,7 @@ test('PRDK & SYNC dihapus: katalog disinkron otomatis lewat cron + cache TTL', a
   assert.match(await say('628111', 'PRDK.X.X.100'), /^Topup Saldo:/) // tak dikenal: menu owner
   assert.match(await say('628111', 'SYNC'), /^Topup Saldo:/) // SYNC dihapus
   // mitra: teks tak dikenal kini dibalas saran format
-  assert.match(await say('628222', 'SYNC'), /^Format tdk dikenal\.\nSaran :\n<CH>\.<KODEPRODUK> \/ ketik FORMAT$/)
+  assert.match(await say('628222', 'SYNC'), /^"sync", Format tdk dikenal\. Saran : <kodeproduk>\.<tujuan>\.<pin> \/ ketik FORMAT$/)
   assert.equal(db.listProduk().length, before)
 })
 
@@ -924,7 +924,7 @@ test('beli singkat tanpa BELI/PIN, bolak-balik, multi baris, multi nomor & CEK n
   // 6) Teks acak bukan produk dibalas saran format
   assert.equal(
     await say('628222', 'kamar.1234567'),
-    'Format tdk dikenal.\nSaran :\n<CH>.<KODEPRODUK> / ketik FORMAT'
+    '"kamar", Format tdk dikenal. Saran : <kodeproduk>.<tujuan>.<pin> / ketik FORMAT'
   )
 })
 
@@ -1469,7 +1469,7 @@ test('PRD: DAFTAR/REG spasi, MARKUP, GP/UN, AWA/HWA/LIST, HAPUS, command lama di
   assert.match(await say('628111', `HAPUS.${siti.kode}.1234`), /dihapus\./)
   assert.equal(db.findAgenByNohp('628702'), undefined)
   for (const cmd of ['MPN', 'LMPN', 'AKTIF', 'GPN', 'TNO', 'HNO', 'LNO', 'BTIKET', 'TSAL', 'MKP', 'CS', 'CS.halo']) {
-    assert.match(await say('628222', cmd), /^Format tdk dikenal\./, cmd)
+    assert.match(await say('628222', cmd), /Format tdk dikenal\./, cmd)
   }
 })
 
@@ -1574,8 +1574,8 @@ test('PRD: LAPPUSAT jalan untuk owner, LAPICS lama dihapus, non-owner ditolak', 
   assert.match(out, /^\*Laporan Bot hari ini /)
   assert.match(out, /Belum ada transaksi di rentang ini\.|Per akun/)
   assert.match(await say('628111', 'LAPPUSAT.BULAN'), /^\*Laporan Bot \d{4}-\d{2}/)
-  assert.match(await say('628222', 'LAPICS'), /^Format tdk dikenal\./)
-  assert.match(await say('628222', 'LAPPUSAT'), /^Format tdk dikenal\./)
+  assert.match(await say('628222', 'LAPICS'), /Format tdk dikenal\./)
+  assert.match(await say('628222', 'LAPPUSAT'), /Format tdk dikenal\./)
 })
 
 test('PRD: balasan command utama tanpa teks ICS', async () => {

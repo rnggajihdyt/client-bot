@@ -22,11 +22,15 @@ test('nearestCommand: input kosong / terlalu jauh → null', () => {
   assert.equal(nearestCommand('asdfghjkl', ['beli', 'ch']), null)
 })
 
-test('unknownCommandText: sebut saran spesifik bila dekat', () => {
-  const t = unknownCommandText('', 'bel')
-  assert.match(t, /beli/i)
-  // Tanpa input / jauh → saran generik CH/FORMAT
-  assert.match(unknownCommandText('', ''), /CH/)
+test('unknownCommandText: kutip input dan sarankan format order', () => {
+  assert.equal(
+    unknownCommandText('', 'menu'),
+    '"menu", Format tdk dikenal. Saran : <kodeproduk>.<tujuan>.<pin> / ketik FORMAT'
+  )
+  assert.equal(
+    unknownCommandText('', ''),
+    'Format tdk dikenal. Saran : <kodeproduk>.<tujuan>.<pin> / ketik FORMAT'
+  )
 })
 
 test('listCommands: urut alfabetis', () => {

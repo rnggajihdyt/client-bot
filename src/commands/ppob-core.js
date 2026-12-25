@@ -60,10 +60,12 @@ register({
   async handler({ client, event, mitra, isAdmin, deactivated, db }) {
     const st = db.transaksiStats(mitra.id)
     const text =
-      `Yth. Kak ${mitra.nama}\n` +
+      `Hai kak ${mitra.nama}\n` +
       `ID Anda ${mitra.kode}\n` +
-      `Saldo: ${formatRupiah(mitra.saldo)} Limit: 0\n` +
-      `Dalam proses: ${formatRupiah(st.proses)} Terpakai hari ini: ${formatRupiah(st.hariIni)} Komisi: ${formatRupiah(mitra.komisi)}\n\n` +
+      `Saldo anda ${formatRupiah(mitra.saldo)}\n` +
+      `Saldo dalam proses ${formatRupiah(st.proses)}\n` +
+      `Saldo yang Terpakai hari ini ${formatRupiah(st.hariIni)}\n` +
+      `Komisi ${formatRupiah(mitra.komisi)}\n` +
       (isAdmin ? 'Ketik LAP utk lihat laporan profit' : 'Ketik TUKAR utk ambil komisi') +
       (deactivated
         ? `\n\n*Akun Anda sedang DINONAKTIFKAN.* Tidak dapat bertransaksi sampai diaktifkan kembali oleh uplink.`

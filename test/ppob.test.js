@@ -113,7 +113,8 @@ test('transaksiStats', () => {
     .prepare(`INSERT INTO transaksi (id_trx, agen_id, harga_efektif, status, created_at) VALUES ('T1', ?, 5000, 'proses', ?)`)
     .run(doni.id, new Date().toISOString())
   const st = db.transaksiStats(doni.id)
-  assert.equal(st.proses, 1)
+  // `proses` kini nominal, bukan jumlah transaksi.
+  assert.equal(st.proses, 5000)
   assert.equal(st.hariIni, 5000)
 })
 

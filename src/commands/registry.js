@@ -55,12 +55,7 @@ export function nearestCommand(input, names = []) {
 
 // Fallback guidance when a command isn't recognized.
 export function unknownCommandText(prefix = '', input = '') {
-  const near = nearestCommand(
-    input,
-    listCommands().map((c) => c.name)
-  )
-  const suggest = near
-    ? `Mungkin maksud Anda: ${prefix}${near.toUpperCase()}`
-    : `<${prefix}CH>.<KODEPRODUK> / ketik ${prefix ? `${prefix}FORMAT` : 'FORMAT'}`
-  return `Format tdk dikenal.\nSaran :\n${suggest}`
+  const q = String(input ?? '').trim()
+  const quoted = q ? `"${q}", ` : ''
+  return `${quoted}Format tdk dikenal. Saran : <kodeproduk>.<tujuan>.<pin> / ketik FORMAT`
 }

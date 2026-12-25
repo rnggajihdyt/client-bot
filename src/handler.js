@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 import { config } from './config.js'
 import { parseCommand, extractText, markRead, senderNumbers, normalizeNohp, displayNohp, toJid } from './utils.js'
-import { getCommand, unknownCommandText, nearestCommand } from './commands/registry.js'
+import { getCommand, unknownCommandText } from './commands/registry.js'
 import { getPrefix } from './settings.js'
 import { parsePpob } from './parse.js'
 import { openDb } from './db.js'
@@ -23,7 +23,6 @@ import { createIcsApi } from './icsuser/api.js'
 import {
   handlePusatCommandIcs,
   isPusatCommandIcs,
-  listPusatCommandNamesIcs,
   tryPusatDirectOrderIcs,
   errorText as pusatErrorText,
 } from './icsuser/commands-ics.js'
@@ -425,10 +424,8 @@ export function attachHandlers(rawClient, sessionId, logger, runtime = null, hum
       // Shorthand beli tanpa prefix: "KODE TUJUAN" / "TUJUAN KODE" (juga titik
       // & multi baris), hanya bila kode cocok produk pengguna di ICS.
       if (await tryPusatDirectOrderIcs(pctx)) return
-      // Format tak dikenal untuk kubu pengguna: sarankan command pusat terdekat.
-      const near = nearestCommand(parsed.cmd, listPusatCommandNamesIcs())
-      const hint = near ? `Mungkin maksud Anda: ${near.toUpperCase()}` : `Ketik FORMAT untuk daftar format.`
-      await safeSend(client, event.key.remoteJid, `Format tdk dikenal.\nSaran :\n${hint}`, undefined, log)
+      // Format tak dikenal untuk kubu pengguna: sarankan format order.
+      await safeSend(client, event.key.remoteJid, unknownCommandText('', parsed.cmd), undefined, log)
       return
     }
 
