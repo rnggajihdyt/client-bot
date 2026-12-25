@@ -213,7 +213,7 @@ async function cmdSal(ctx) {
       ctx,
       `Hai kak ${me.nama || '-'}\n` +
         `ID Anda ${codeOf(me)}\n` +
-        `Saldo anda ${formatRupiah(me.saldo)} Limit 0\n` +
+        `Saldo anda ${formatRupiah(me.saldo)}\n` +
         `Saldo dalam proses ${formatRupiah(me.saldo_proses)}\n` +
         `Saldo yang Terpakai hari ini ${formatRupiah(me.terpakai_hari_ini)}\n` +
         `Komisi ${formatRupiah(me.komisi)}\n` +

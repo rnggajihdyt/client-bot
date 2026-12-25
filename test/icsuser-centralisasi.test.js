@@ -229,7 +229,7 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
     sent.at(-1),
     'Hai kak Budi\n' +
       'ID Anda RS00001\n' +
-      'Saldo anda 50.000 Limit 0\n' +
+      'Saldo anda 50.000\n' +
       'Saldo dalam proses 15.000\n' +
       'Saldo yang Terpakai hari ini 931.000\n' +
       'Komisi 2.500\n' +
