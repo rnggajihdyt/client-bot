@@ -194,7 +194,16 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
     if (u.endsWith('/api/bot/me'))
       return jsonResponse(200, {
         success: true,
-        data: { nama: 'Budi', kodereseller: 'RS00001', referral_code: 'LH5S7MMV', referral_link: 'https://x/register?ref=LH5S7MMV', saldo: 50000, komisi: 2500 },
+        data: {
+          nama: 'Budi',
+          kodereseller: 'RS00001',
+          referral_code: 'LH5S7MMV',
+          referral_link: 'https://x/register?ref=LH5S7MMV',
+          saldo: 50000,
+          saldo_proses: 15000,
+          terpakai_hari_ini: 931000,
+          komisi: 2500,
+        },
       })
     if (u.endsWith('/api/bot/deposit/bank-methods'))
       return jsonResponse(200, {
@@ -216,8 +225,16 @@ test('command ICS: SAL, REF, TIKET memakai token pengguna dan balasan tanpa labe
     icsApi: createIcsApi({ baseUrl: 'https://ics.test', serviceKey: 'svc', fetchImpl }),
   }
   await handlePusatCommandIcs(ctx)
-  assert.match(sent.at(-1), /ID Anda RS00001/)
-  assert.match(sent.at(-1), /Saldo: 50\.000/)
+  assert.equal(
+    sent.at(-1),
+    'Hai kak Budi\n' +
+      'ID Anda RS00001\n' +
+      'Saldo anda 50.000 Limit 0\n' +
+      'Saldo dalam proses 15.000\n' +
+      'Saldo yang Terpakai hari ini 931.000\n' +
+      'Komisi 2.500\n' +
+      'Ketik TUKAR utk ambil komisi'
+  )
   assert.doesNotMatch(sent.at(-1), /ICS/)
 
   await handlePusatCommandIcs({ ...ctx, cmd: 'ref' })

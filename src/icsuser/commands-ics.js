@@ -211,10 +211,12 @@ async function cmdSal(ctx) {
     const me = (await u.withToken((t) => apiOf(ctx).me(t)))?.data ?? {}
     return send(
       ctx,
-      `Yth. Kak ${me.nama || '-'}\n` +
+      `Hai kak ${me.nama || '-'}\n` +
         `ID Anda ${codeOf(me)}\n` +
-        `Saldo: ${formatRupiah(me.saldo)}\n` +
-        `Komisi: ${formatRupiah(me.komisi)}\n\n` +
+        `Saldo anda ${formatRupiah(me.saldo)} Limit 0\n` +
+        `Saldo dalam proses ${formatRupiah(me.saldo_proses)}\n` +
+        `Saldo yang Terpakai hari ini ${formatRupiah(me.terpakai_hari_ini)}\n` +
+        `Komisi ${formatRupiah(me.komisi)}\n` +
         'Ketik TUKAR utk ambil komisi'
     )
   } catch (err) {
