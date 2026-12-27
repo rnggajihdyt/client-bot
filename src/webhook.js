@@ -13,6 +13,7 @@ import { getSession as getRegistrySession } from './registry.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
 import { handleActivationRequest } from './icsuser/activationWeb.js'
 import { handleCekNomorRequest } from './icsuser/cekNomor.js'
+import { handleOtpSendRequest } from './icsuser/otpSend.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
@@ -515,6 +516,18 @@ export function startWebhookServer(logger) {
           logger.warn({ err: err?.message }, 'bot webhook rejected')
           res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false }))
         }
+      })
+      return
+    }
+    // OTP verifikasi/ganti nomor: ICS memicu, bot hanya mengirim (HMAC, tanpa state).
+    if (req.method === 'POST' && url.pathname === '/bot/otp/send') {
+      handleOtpSendRequest(req, res, {
+        getClient: (id) => globalThis.__waRuntime?.clients?.get?.(id),
+        sessionId: pusatSessionId(),
+        logger,
+      }).catch((err) => {
+        logger.warn({ err: err?.message }, 'otp send request error')
+        if (!res.headersSent) res.writeHead(500).end()
       })
       return
     }
