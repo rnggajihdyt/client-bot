@@ -12,6 +12,7 @@ import { getIcsDb } from './icsuser/db.js'
 import { getSession as getRegistrySession } from './registry.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
 import { handleActivationRequest } from './icsuser/activationWeb.js'
+import { handleCekNomorRequest } from './icsuser/cekNomor.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
 import { decryptToken } from './icsuser/tokenStore.js'
@@ -514,6 +515,17 @@ export function startWebhookServer(logger) {
           logger.warn({ err: err?.message }, 'bot webhook rejected')
           res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false }))
         }
+      })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/cek-nomor') {
+      handleCekNomorRequest(req, res, url, {
+        getClient: (id) => globalThis.__waRuntime?.clients?.get?.(id),
+        sessionId: pusatSessionId(),
+        logger,
+      }).catch((err) => {
+        logger.warn({ err: err?.message }, 'cek nomor request error')
+        if (!res.headersSent) res.writeHead(500).end()
       })
       return
     }
