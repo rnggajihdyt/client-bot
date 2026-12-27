@@ -66,7 +66,7 @@ test('cek nomor: sesi WA offline → 503', async () => {
   assert.equal(res.statusCode, 503)
 })
 
-test('rate limit: maks 3 per menit per IP, IP lain tidak ikut terblokir', async () => {
+test('rate limit: maks 5 per menit per IP, IP lain tidak ikut terblokir', async () => {
   const ip = '10.0.0.5'
   for (let i = 0; i < CEK_NOMOR_LIMIT; i++) {
     const res = await run('085642927473', fakeClient('out'), ip)

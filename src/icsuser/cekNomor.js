@@ -2,9 +2,9 @@ import { normalizeNohp, to62 } from '../utils.js'
 
 // GET /cek-nomor?nomor=08xxx → apakah nomor terdaftar di WhatsApp.
 // Dilayani lewat sesi WA pusat yang sudah tersambung (port webhook yang sama
-// dengan OAuth/aktivasi). Rate limit: maks 3 permintaan per 60 detik per IP.
+// dengan OAuth/aktivasi). Rate limit: maks 5 permintaan per 60 detik per IP.
 
-export const CEK_NOMOR_LIMIT = 3
+export const CEK_NOMOR_LIMIT = 5
 export const CEK_NOMOR_WINDOW_MS = 60_000
 
 const buckets = new Map() // ip -> timestamp[]
