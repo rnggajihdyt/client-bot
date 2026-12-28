@@ -12,7 +12,7 @@ import { getIcsDb } from './icsuser/db.js'
 import { getSession as getRegistrySession } from './registry.js'
 import { handleOAuthRequest } from './icsuser/oauth.js'
 import { handleActivationRequest } from './icsuser/activationWeb.js'
-import { handleCekNomorRequest } from './icsuser/cekNomor.js'
+import { handleCekNomorRequest, buildCekNomorPool } from './icsuser/cekNomor.js'
 import { handleOtpSendRequest } from './icsuser/otpSend.js'
 import { settleBotOrder, processQueueOnce, autoReleaseQueued, queueExpireMs } from './icsuser/order.js'
 import { listInFlight } from './icsuser/queue.js'
@@ -533,7 +533,11 @@ export function startWebhookServer(logger) {
     }
     if (req.method === 'GET' && url.pathname === '/cek-nomor') {
       handleCekNomorRequest(req, res, url, {
-        getClient: (id) => globalThis.__waRuntime?.clients?.get?.(id),
+        pool: buildCekNomorPool({
+          clients: globalThis.__waRuntime?.clients,
+          health: globalThis.__waRuntime?.health,
+          pusatId: pusatSessionId(),
+        }),
         sessionId: pusatSessionId(),
         logger,
       }).catch((err) => {
