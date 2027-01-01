@@ -2,7 +2,7 @@
 // Bot pusat tidak menyimpan saldo/komisi/ledger; modul ini hanya memanggil ICS.
 import { randomUUID } from 'node:crypto'
 
-const TIMEOUT_MS = 20_000
+const TIMEOUT_MS = 60_000
 
 export class IcsApiError extends Error {
   constructor(message, { code = '', status = 0, payload = null } = {}) {
@@ -156,6 +156,24 @@ export function createIcsApi({ baseUrl, serviceKey, fetchImpl } = {}) {
       call(baseUrl, `/api/bot/markups/bulk/${enc(productCode)}`, { method: 'PUT', body, auth: usr(token) }),
     delBulkMarkup: (token, productCode, body) =>
       call(baseUrl, `/api/bot/markups/bulk/${enc(productCode)}`, {
+        method: 'DELETE',
+        body,
+        auth: usr(token),
+      }),
+    globalMarkup: (token) => call(baseUrl, '/api/bot/markups/global', { auth: usr(token) }),
+    setGlobalMarkup: (token, body) =>
+      call(baseUrl, '/api/bot/markups/global', { method: 'PUT', body, auth: usr(token) }),
+    delGlobalMarkup: (token, body) =>
+      call(baseUrl, '/api/bot/markups/global', { method: 'DELETE', body, auth: usr(token) }),
+    prefixMarkups: (token) => call(baseUrl, '/api/bot/markups/prefix', { auth: usr(token) }),
+    setPrefixMarkup: (token, prefix, body) =>
+      call(baseUrl, `/api/bot/markups/prefix/${enc(String(prefix ?? '').trim().toUpperCase())}`, {
+        method: 'PUT',
+        body,
+        auth: usr(token),
+      }),
+    delPrefixMarkup: (token, prefix, body) =>
+      call(baseUrl, `/api/bot/markups/prefix/${enc(String(prefix ?? '').trim().toUpperCase())}`, {
         method: 'DELETE',
         body,
         auth: usr(token),

@@ -61,6 +61,7 @@ const ERROR_TEXT = {
   OWNER_UNAUTHORIZED: 'Akses owner tidak diizinkan',
   DATE_RANGE_INVALID: 'Rentang tanggal tidak valid',
   DATE_RANGE_TOO_LARGE: 'Rentang tanggal maksimal 1 tahun',
+  INVALID_PREFIX: 'Prefix tidak cocok dengan produk mana pun',
 }
 
 export function errorText(err) {
@@ -461,6 +462,94 @@ async function cmdDelMp3(ctx) {
     return send(ctx, `Markup produk ${normCode(produk)} untuk semua downline dihapus.`)
   } catch (err) {
     return send(ctx, errorText(err))
+  }
+}
+
+// ================= MARKUP GLOBAL & MP2 PREFIX =================
+// Validasi lokal dulu: bila gagal, tidak ada request ke ICS.
+function parseMarkupStrict(raw) {
+  const s = String(raw ?? '').trim()
+  if (!/^\d+$/.test(s)) return NaN
+  const n = Number(s)
+  return Number.isSafeInteger(n) ? n : NaN
+}
+
+function markupErrorText(err) {
+  if (!err?.code && !(err instanceof IcsApiError)) return 'Gagal terhubung ke server, coba lagi.'
+  if (err?.code && ERROR_TEXT[err.code]) return ERROR_TEXT[err.code]
+  return 'Gagal diproses'
+}
+
+async function cmdGlobal(ctx) {
+  try {
+    if (!ctx.args.length) {
+      const u = await userApi(ctx)
+      const d = (await u.withToken((t) => apiOf(ctx).globalMarkup(t)))?.data ?? {}
+      return send(ctx, `Markup Global Anda: ${formatRupiah(d.markup)}`)
+    }
+    if (ctx.args.length !== 2) return send(ctx, 'Gunakan format: MG.<markup>.<pin>')
+    const [markupRaw, pin] = ctx.args
+    if (!String(pin ?? '').trim()) return send(ctx, 'Gunakan format: MG.<markup>.<pin>')
+    const markup = parseMarkupStrict(markupRaw)
+    if (!Number.isInteger(markup) || markup < 0) return send(ctx, 'Markup harus bilangan bulat >= 0')
+    const u = await userApi(ctx)
+    await u.withToken((t) => apiOf(ctx).setGlobalMarkup(t, { markup, pin }))
+    return send(ctx, `Markup Global diubah menjadi ${formatRupiah(markup)}.`)
+  } catch (err) {
+    return send(ctx, markupErrorText(err))
+  }
+}
+
+async function cmdDelGlobal(ctx) {
+  if (ctx.args.length !== 1) return send(ctx, 'Gunakan format: DELMG.<pin>')
+  const [pin] = ctx.args
+  if (!String(pin ?? '').trim()) return send(ctx, 'Gunakan format: DELMG.<pin>')
+  try {
+    const u = await userApi(ctx)
+    await u.withToken((t) => apiOf(ctx).delGlobalMarkup(t, { pin }))
+    return send(ctx, 'Markup Global dihapus.')
+  } catch (err) {
+    return send(ctx, markupErrorText(err))
+  }
+}
+
+async function cmdPrefix(ctx) {
+  try {
+    if (!ctx.args.length) {
+      const u = await userApi(ctx)
+      const rows = (await u.withToken((t) => apiOf(ctx).prefixMarkups(t)))?.data?.markups ?? []
+      if (!rows.length) return send(ctx, 'Belum ada MP2 Prefix.')
+      return send(
+        ctx,
+        'MP2 Prefix Anda:\n' + rows.map((r) => `- ${r.prefix}: ${formatRupiah(r.markup)}`).join('\n')
+      )
+    }
+    if (ctx.args.length !== 2) return send(ctx, 'Gunakan format: MP2F.<prefix>=<markup>.<pin>')
+    const pair = parsePair(ctx.args[0])
+    const pin = ctx.args[1]
+    if (!pair?.kode) return send(ctx, 'Gunakan format: MP2F.<prefix>=<markup>.<pin>')
+    if (!String(pin ?? '').trim()) return send(ctx, 'Gunakan format: MP2F.<prefix>=<markup>.<pin>')
+    const markup = parseMarkupStrict(pair.value)
+    if (!Number.isInteger(markup) || markup < 0) return send(ctx, 'Markup harus bilangan bulat >= 0')
+    const u = await userApi(ctx)
+    await u.withToken((t) => apiOf(ctx).setPrefixMarkup(t, pair.kode, { markup, pin }))
+    return send(ctx, `Markup MP2 Prefix ${pair.kode} diubah menjadi ${formatRupiah(markup)}.`)
+  } catch (err) {
+    return send(ctx, markupErrorText(err))
+  }
+}
+
+async function cmdDelPrefix(ctx) {
+  if (ctx.args.length !== 2) return send(ctx, 'Gunakan format: DELMP2F.<prefix>.<pin>')
+  const [prefixRaw, pin] = ctx.args
+  const prefix = normCode(prefixRaw)
+  if (!prefix || !String(pin ?? '').trim()) return send(ctx, 'Gunakan format: DELMP2F.<prefix>.<pin>')
+  try {
+    const u = await userApi(ctx)
+    await u.withToken((t) => apiOf(ctx).delPrefixMarkup(t, prefix, { pin }))
+    return send(ctx, `Markup MP2 Prefix ${prefix} dihapus.`)
+  } catch (err) {
+    return send(ctx, markupErrorText(err))
   }
 }
 
@@ -1147,6 +1236,10 @@ const HANDLERS = {
   delmp: cmdDelMp,
   delmp2: cmdDelMp2,
   delmp3: cmdDelMp3,
+  mg: cmdGlobal,
+  delmg: cmdDelGlobal,
+  mp2f: cmdPrefix,
+  delmp2f: cmdDelPrefix,
   a: statusHandler('A'),
   na: statusHandler('NA'),
   rpin: cmdRpin,

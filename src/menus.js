@@ -66,6 +66,18 @@ Ubah Markup Produk: MP.<kodeRS>.<produk>=<markup>.<pin>
 Markup Semua Downline: MP2.<produk>=<markup>.<pin>
 lanjut FORMAT7`
 
+const FORMAT6_PUSAT = `Cek Markup Downline: CEKMARKUP.<kodeRS>.<pin>
+Cek Markup Produk: CMP.<kodeRS>.<produk>.<pin>
+Cek Semua Markup: CMP.<kodeRS>.<pin>
+Ubah Markup Produk: MP.<kodeRS>.<produk>=<markup>.<pin>
+Markup Semua Downline: MP2.<produk>=<markup>.<pin>
+Markup Global: MG (lihat) | MG.<markup>.<pin>
+Hapus Markup Global: DELMG.<pin>
+MP2 Prefix: MP2F (lihat) | MP2F.<prefix>=<markup>.<pin>
+Hapus MP2 Prefix: DELMP2F.<prefix>.<pin>
+Prioritas: MP > MP2 produk > MP2 Prefix (prefix terpanjang) > Umum > Global. Global hanya ke downline langsung, tidak diwariskan.
+lanjut FORMAT7`
+
 const FORMAT7 = `Tambah WA: AWA.<nomor>.<pin>
 Hapus WA: HWA.<nomor>.<pin>
 List Pengirim: LIST`
@@ -110,7 +122,7 @@ export function formatText(key, { kubu = 'penyewa', adminPenyewa = false, ownerP
   if (k === 'format3') return FORMAT3
   if (k === 'format4') return FORMAT4
   if (k === 'format5') return kubu === 'pusat' ? FORMAT5_PUSAT : FORMAT5
-  if (k === 'format6') return FORMAT6
+  if (k === 'format6') return kubu === 'pusat' ? FORMAT6_PUSAT : FORMAT6
   if (k === 'format7') return FORMAT7
   if (k === 'format8') {
     const foot = []
